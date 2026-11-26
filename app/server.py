@@ -8,6 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.dirname(HERE))
 import db as D, analytics as A, sync as SY, costs as C, sectors as S, ingest as I
 import backup as B, config as CFG, analysis as AN, explain as EX, markets as MK
+import valuation as V
 
 STATIC = os.path.join(HERE, "static")
 
@@ -68,6 +69,11 @@ class H(BaseHTTPRequestHandler):
                 return self._json(A.fundamentals_matrix(c, market=mk, extra=ex))
             if p.startswith("/api/fundamentals/"):
                 return self._json(A.fundamentals(c, p.rsplit("/", 1)[1].upper()))
+            if p == "/api/valuation":
+                return self._json({**V.results(c, market=mk), "market": MK.get(mk)})
+            if p.startswith("/api/valuation/"):
+                t = urllib.parse.unquote(p.rsplit("/", 1)[1]).upper()
+                return self._json(V.value(c, t))
             if p == "/api/sync/prompt":
                 k = q.get("kind", ["daily"])[0]
                 pr = SY.write_prompt_files(c)

@@ -55,6 +55,23 @@ whose sales exceed their purchases, validated against the broker's own share cou
 average cost. Show what it found, including the ambiguous and unexplained ones, and get
 confirmation before running `--write`. A wrong ratio silently rewrites realised profit.
 
+**"refresh valuations" / "intrinsic value"** — the two markets take different routes,
+and which one you are on decides it.
+*US*: follow `sync/prompts/us_valuations.txt`, regenerated on every Sync-tab load. It
+pulls three fiscal years of operating cash flow, capex, pre-tax income, depreciation,
+diluted EPS and diluted shares from the latest 10-K/20-F and ends by running
+`python3 app/ingest.py inbox`. Filers tag the same line differently — capex is
+`PaymentsToAcquirePropertyPlantAndEquipment` for some and
+`PaymentsToAcquireProductiveAssets` for others, D&A has four common spellings — so try
+the synonyms before reporting a concept missing, and take only rows with empty `axises`.
+*India*: no prompt needed. Run `python3 app/in_valuations.py`, which reads the same six
+lines from Yahoo via yfinance in the TradingAgents venv and ingests them itself
+(`--dry-run` to look first, ticker arguments to narrow). Do not hand-transcribe a cash
+flow statement a script can read.
+Either way, `python3 app/valuation.py [us|in]` then prints every holding valued four
+ways. Report the figures as mechanical estimates from the user's own assumptions, never
+as a view on what anything is worth.
+
 **"backup"** — `python3 app/backup.py snapshot manual` (or POST /api/backup). Only the
 database file is copied; code lives in git, not Drive. Snapshots go to
 `<drive root>/trans`, auto-detected on macOS and Linux. Report the filename and
@@ -140,3 +157,28 @@ regenerates them on every start; if you need them sooner, run `python3 app/sync.
 - Only rows with empty `axises` in SEC facts are consolidated totals; the rest are
   segment breakdowns.
 - `pricing.json` starts unverified — do not present its dollar figures as authoritative.
+- **Intrinsic value is four numbers, not one.** Buffett published a *definition* (owner
+  earnings, 1986 letter), never a formula, and `app/valuation.py` computes the four
+  calculations people build on it — owner-earnings DCF, Gordon growth, Graham's
+  `EPS x (8.5 + 2g)` (Graham's, not Buffett's, however often it is posted as his), and
+  ten-cap. They disagree by multiples on the same company; never quote one as "the"
+  intrinsic value. **Maintenance capex is the one term in the definition nobody
+  reports**, so total capex stands in — conservative for a company spending to grow,
+  roughly right for a steady one, and it is why Microsoft's owner earnings look thin.
+  The dials live in `config.json` under `valuation`; the figures are only as good as
+  they are, so present them as the user's own assumptions made arithmetic.
+- **`maintenance_capex` is the dial that matters.** Buffett subtracts only the capex
+  needed to hold position, and no filing splits it out, so the basis is a choice:
+  `total` (all capex, the default and the conservative read), `depreciation`
+  (depreciation stands in, so capex above it counts as growth investment) or `lesser`
+  (the smaller of the two). It moves figures by multiples, not percentages — on `total`
+  Microsoft's FY2026 owner earnings fall to $67bn and the median lands 85% under the
+  price; on `depreciation` the same filings give +15% growth (clamped) and the median
+  lands 5% under it. Always say which basis produced a figure, and never change the
+  basis to make a number look better.
+- **Indian valuation inputs come from Yahoo, not from a filing.** `app/in_valuations.py`
+  reads yfinance's normalised statements, so they are a step further from source than
+  the US side's SEC facts, and the consolidated-vs-standalone choice is Yahoo's. Say so
+  when quoting an Indian figure. yfinance is not a dependency of this repo — it lives in
+  the TradingAgents venv and the fetch shells out to it, so a clone without that venv
+  gets a message rather than an import error.

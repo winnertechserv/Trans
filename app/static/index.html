@@ -135,6 +135,24 @@ tfoot th{color:var(--ink);font-weight:600;border-top:1px solid var(--line-strong
 .pos{color:var(--pos)}.neg{color:var(--neg)}.mut{color:var(--mut)}
 .miss{color:var(--mut)}
 
+/* Intrinsic value. The dagger and double dagger mark a figure that came with something
+   worth saying — a caveat, or formulas far enough apart that their median is thin. They
+   are deliberately quiet: the point is that the caveat is reachable, not that the
+   number is suspect. */
+.flag{color:var(--mut);font-size:11px;margin-left:3px;vertical-align:super;cursor:help}
+td[data-tip]{cursor:help}
+button.link{background:none;border:0;padding:0;font:inherit;font-weight:600;color:inherit;
+  cursor:pointer;text-align:left;border-bottom:1px dotted var(--line-strong)}
+button.link:hover{color:var(--acc)}
+tr.vrow.on td{background:var(--chip)}
+tr.det td{background:var(--chip);padding:0}
+tr.det:hover td{background:var(--chip)}
+.detwrap{padding:4px 10px 12px}
+table.sub{width:auto;min-width:min(620px,100%);font-size:13px}
+table.sub td{border-bottom:1px solid var(--line);padding:5px 14px 5px 0;white-space:normal}
+table.sub td:first-child{color:var(--mut)}
+table.sub tr:last-child td{border-bottom:0}
+
 /* Holding name cells. Names ellipse inside their box instead of running into the next
    column; the full name and key stay in the tooltip. */
 .fname{display:block;font-weight:600;line-height:1.3;max-width:280px;overflow:hidden;
@@ -427,6 +445,7 @@ function setPref(k,v){
 const TABS=[['overview','Overview','/'],['holdings','Holdings','/holdings'],
  ['buys','Daily buys','/daily-buys'],['div','Dividends','/dividends'],
  ['analysis','Analysis','/analysis'],['fund','Fundamentals','/fundamentals'],
+ ['value','Intrinsic value','/value'],
  ['research','Research','/research'],['sync','Sync & cost','/sync']];
 const PATH_OF=Object.fromEntries(TABS.map(([k,,p])=>[k,p]));
 let tab='overview';
@@ -591,8 +610,10 @@ function render(){
   // Wide tables, not prose. The class sits on <body> so the header, tabs, page and footer
   // all widen together and their edges keep agreeing.
   hideTip();
-  document.body.classList.toggle('wide', tab==='holdings'||(tab==='fund'&&fundView==='matrix'));
-  ({overview,holdings,buys,div:divs,analysis,fund,research,sync:syncv}[tab])();
+  document.body.classList.toggle('wide',
+    tab==='holdings'||tab==='value'||(tab==='fund'&&fundView==='matrix'));
+  ({overview,holdings,buys,div:divs,analysis,fund,value:valuation,
+    research,sync:syncv}[tab])();
 }
 
 function overview(){
@@ -797,6 +818,24 @@ function movers(r){
 // column appears in Allocation and Holdings and the two must not drift apart, and because
 // several of these are exactly where the numbers mislead if you assume the obvious.
 const INFO={
+ owner_earnings_dcf:"Owner earnings grown at g for the projection window, discounted at "
+   +"r, plus a perpetuity terminal value. The closest of the four to what Buffett "
+   +"describes doing in the 1986 letter, and the one that moves most when you change an "
+   +"assumption.",
+ gordon:"Owner earnings capitalised forever: OE x (1+g) / (r - g). The perpetuity only "
+   +"converges while g stays under the hurdle rate, so where it does not, the "
+   +"sustainable terminal rate is used instead and the cell says so.",
+ graham:"Benjamin Graham's EPS x (8.5 + 2g), from Security Analysis — not Buffett's, "
+   +"despite how often it is posted as his. It multiplies a single year of earnings and "
+   +"has no ceiling, so a company at the top of its cycle comes out enormous.",
+ ten_cap:"Ten times pre-tax owner earnings (pre-tax income + depreciation - capex), i.e. "
+   +"the price at which the business yields 10% pre-tax. A screen, not a valuation.",
+ median:"The middle of whichever formulas produced a figure. It is a summary of four "
+   +"disagreeing methods, not a fifth and better one — read the spread beside it.",
+ buy_below:"Median less the margin of safety. Buffett's point was never that the "
+   +"estimate is right, it is that you should not need it to be.",
+ upside:"Median against the current price. Positive means the formulas land above what "
+   +"the market is charging; it says nothing about whether they are right.",
  ticker:"Broker symbol, normalised. NSE series codes are stripped (MTARTECH-BE becomes "
    +"MTARTECH) and renamed companies are folded onto the current symbol (GET&D into "
    +"GVT&D) so trades and holdings line up.",
@@ -1276,6 +1315,177 @@ async function fundMatrix(){
     setPref('fmExtra',fmExtra); fundMatrix();};
 }
 
+// ── Intrinsic value ──────────────────────────────────────────────────────────────────
+// Four formulas side by side, because "the Buffett formula" is four different things and
+// they disagree by multiples on the same company. Picking one and calling it the
+// intrinsic value would be the most misleading thing this dashboard could do. Showing
+// all four, with the inputs that fed them and the spread between them, is the honest
+// version of the same question — and the spread is usually the finding.
+let valKey=pref('valKey','market_value'), valDir=pref('valDir',-1), valOpen=null;
+
+// Cash-flow figures run to the hundreds of billions; full digits make the row unreadable
+// and the extra precision is not real anyway.
+const vbig=n=>n==null?'—':Math.abs(n)>=1e9?usd(n/1e9,2)+'bn'
+  :Math.abs(n)>=1e6?usd(n/1e6,1)+'m':usd(n,0);
+const vshares=n=>n==null?'—':fmt(n/1e6,1)+'m';
+
+// A withheld figure keeps its reason on the dash; a figure with a caveat keeps it on a
+// marker. The two are different and the cell should not blur them.
+function valCell(m){
+  if(!m||m.per_share==null)
+    return `<td class="miss"${m&&m.note?` data-tip="${esc(m.note)}"`:''}>—</td>`;
+  return `<td${m.caveat?` data-tip="${esc(m.caveat)}"`:''}>${usd(m.per_share,2)}`
+    +(m.caveat?'<span class="flag" aria-label="read the caveat">†</span>':'')+`</td>`;
+}
+
+function valInputs(r){
+  const i=r.inputs;
+  if(!i) return `<p class="mut">${esc(r.note||'No inputs on file.')}</p>`;
+  const row=(k,v,note)=>`<tr><td>${k}</td><td>${v}</td>
+    <td class="mut txt">${note||''}</td></tr>`;
+  return `<table class="sub"><tbody>
+   ${row('Operating cash flow',vbig(i.operating_cash_flow),`fiscal year ending ${esc(i.asof)}`)}
+   ${row('Capital expenditure',vbig(i.capex),'as reported')}
+   ${row('Maintenance capex',vbig(i.maintenance_capex),
+      `what gets subtracted — basis <b>${esc(i.maintenance_capex_basis||'total')}</b>,
+       ${esc(i.maintenance_capex_label||'')}. No company reports this figure; it is a
+       choice, and the biggest one here.`)}
+   ${row('<b>Owner earnings</b>','<b>'+vbig(i.owner_earnings)+'</b>','operating cash flow less maintenance capex')}
+   ${row('Owner earnings per share',usd(i.owner_earnings_per_share,2),'')}
+   ${row('Pre-tax income',vbig(i.pretax_income),'')}
+   ${row('Depreciation &amp; amortisation',vbig(i.depreciation_amortisation),'')}
+   ${row('Pre-tax owner earnings',vbig(i.pretax_owner_earnings),'pre-tax income + D&amp;A − maintenance capex; feeds ten cap')}
+   ${row('Diluted EPS',usd(i.eps_diluted,2),'feeds Graham')}
+   ${row('Diluted shares',vshares(i.shares_diluted),'')}
+   ${row('Growth rate g',spct(i.growth,1),
+      esc(i.growth_source||'')+(i.growth_clamped
+        ? ' — <b>clamped</b>: the rate in the filings was further from zero than the cap'
+        : ''))}
+   ${row('Discount rate r',pct(i.discount_rate,1),'the hurdle this money has to clear')}
+   ${row('Terminal growth',pct(i.terminal_growth,1),`perpetuity after ${i.years} years`)}
+  </tbody></table>`;
+}
+
+async function valuation(){
+  $('#main').innerHTML=skel(7);
+  const d=await get('/api/valuation?market='+(STATE.market||'us'));
+  if(d.error){ $('#main').innerHTML=`<div class="card"><h2>Intrinsic value</h2>
+    <p class="mut">${esc(d.error)}</p></div>`; return; }
+  const a=d.assumptions, MS=d.methods;
+  const live=d.rows.filter(r=>!r.skipped), na=d.rows.filter(r=>r.skipped);
+  const valued=live.filter(r=>r.median!=null);
+  const pick=r=>valKey==='ticker'?r.ticker
+    :MS.some(m=>m.key===valKey)?r.methods[valKey].per_share:r[valKey];
+  const rows=live.slice().sort((x,y)=>{
+    const A=pick(x), B=pick(y);
+    if(A==null&&B==null) return 0;
+    if(A==null) return 1;                       // withheld figures sink, either direction
+    if(B==null) return -1;
+    return typeof A==='string'?valDir*A.localeCompare(B):valDir*(A-B);
+  });
+  const th=(k,l,cls)=>sortTh('vk',k,l,valKey,valDir,{cls:cls||'num'});
+
+  $('#main').innerHTML=`
+  <div class="card full">
+   <div class="row" style="justify-content:space-between">
+     <h2 style="margin:0">Intrinsic value</h2>
+     <span class="count">${valued.length} of ${live.length} holdings valued</span></div>
+   <p class="note"><b>Buffett never published a formula.</b> What he published, in the
+    1986 letter, was a definition — <i>owner earnings</i> — and the four calculations
+    below are the common ways people turn it into a number. They disagree by multiples
+    on the same company, which is why all four are here rather than one. Each is a
+    mechanical estimate from the assumptions in this box: not a recommendation, not a
+    target price, and no better than the assumptions behind it.</p>
+   <p class="mut">Discount rate <b>${pct(a.discount_rate,1)}</b> ·
+    terminal growth <b>${pct(a.terminal_growth,1)}</b> ·
+    projection <b>${a.years} years</b> ·
+    growth capped at <b>±${pct(a.growth_cap,0)}</b> ·
+    margin of safety <b>${pct(a.margin_of_safety,0)}</b> ·
+    maintenance capex <b>${esc(a.maintenance_capex)}</b>.
+    These are yours to set, under <code>valuation</code> in <code>config.json</code>.</p>
+   ${valued.length?'':`<div class="banner">No holding in this market has the cash-flow
+    figures these formulas need. Say <b>refresh valuations</b> in Claude Code — it
+    pulls SEC filing facts for US holdings and Yahoo statements for Indian ones.</div>`}
+   <div class="wrap"><table id="vtab"><thead><tr>
+     ${th('ticker','Holding','')}
+     ${th('price','Price')}
+     ${MS.map(m=>th(m.key,m.label)).join('')}
+     ${th('median','Median')}
+     ${th('buy_below','Buy below')}
+     ${th('upside','vs price')}
+   </tr></thead><tbody>
+   ${rows.map(r=>{
+     const open=valOpen===r.ticker;
+     return `<tr class="vrow${open?' on':''}">
+      <td><button type="button" class="link" data-vt="${esc(r.ticker)}"
+        aria-expanded="${open}">${esc(r.ticker)}</button>
+        ${r.name?`<div class="cname">${esc(r.name)}</div>`:''}</td>
+      <td class="num">${usd(r.price,2)}</td>
+      ${MS.map(m=>valCell(r.methods[m.key])).join('')}
+      <td class="num">${r.median==null?'<span class="miss">—</span>':usd(r.median,2)}
+        ${r.median==null?'':(r.n_methods<2?`<span class="flag"
+          data-tip="Only one of the four formulas could be computed here, so this is
+          that single figure, not a median of anything. Open the row to see which
+          inputs are missing.">‡</span>`
+         :r.spread&&r.spread>3?`<span class="flag"
+          data-tip="The formulas that produced a figure are ${fmt(r.spread,1)}× apart,
+          top to bottom. A median across answers that far apart is not worth much.">‡</span>`:'')}</td>
+      <td class="num">${r.buy_below==null?'<span class="miss">—</span>':usd(r.buy_below,2)}</td>
+      <td class="num ${r.upside==null?'mut':sign(r.upside)}">${r.upside==null?'—':spct(r.upside,0)}</td>
+     </tr>`+(open?`<tr class="det"><td colspan="${MS.length+5}">
+       <div class="detwrap">${valInputs(r)}
+       ${r.note?`<p class="mut">${esc(r.note)}</p>`:''}</div></td></tr>`:'');
+   }).join('')}
+   </tbody></table></div>
+   <p class="note">† a figure with something that needed saying — hover it.
+    ‡ the formulas are more than 3× apart, or only one of them could be computed. A dash is a figure deliberately withheld;
+    hover it for the reason. Nothing here is rounded up into a number that the filings
+    do not support.</p>
+  </div>
+
+  <div class="card"><h2>What each column computes</h2>
+   <table><tbody>
+   ${MS.map(m=>`<tr><td style="width:170px"><b>${esc(m.label)}</b></td>
+     <td class="mut">${esc(m.detail)}</td></tr>`).join('')}
+   </tbody></table>
+   <p class="note"><b>Maintenance capex is the one term nobody reports</b>, and it is
+    the biggest lever over every figure above. Buffett's definition subtracts only the
+    capital spending needed to hold the business's competitive position; filings
+    disclose total capex and nothing finer. Three bases are available, set with
+    <code>maintenance_capex</code> under <code>valuation</code> in
+    <code>config.json</code> — currently <b>${esc(a.maintenance_capex)}</b>:</p>
+   <table><tbody>
+    <tr><td style="width:170px"><b>total</b></td><td class="mut">Every dollar of capex
+     counts as maintenance. Conservative, and right for a steady business; it reads a
+     company building new capacity as one whose earnings are evaporating.</td></tr>
+    <tr><td><b>depreciation</b></td><td class="mut">Depreciation stands in, so capex
+     above it counts as growth investment. The textbook proxy, and generous to a heavy
+     spender — it assumes the buildout pays off.</td></tr>
+    <tr><td><b>lesser</b></td><td class="mut">The smaller of the two. Never claims more
+     maintenance than was actually spent, never counts growth spend as maintenance.</td></tr>
+   </tbody></table>
+   <p class="note">The choice is worth multiples, not percentages. On
+    <b>total</b>, a company whose capex has outgrown its cash flow shows owner earnings
+    shrinking and values at a fraction of its price; on <b>depreciation</b> the same
+    filings can show it growing and land near the market. Neither is the truth — which
+    is why the basis is named here and on every row rather than buried in the code.</p>
+  </div>
+
+  ${na.length?`<div class="card"><h2>Not applicable</h2>
+   <p class="mut">${na.map(r=>esc(r.ticker)).join(', ')} — funds, commodities and crypto
+    have no owner earnings, so none of these four formulas says anything about them.</p>
+   </div>`:''}`;
+
+  $('#vtab').onclick=e=>{
+    const sb=e.target.closest('button.sort');
+    if(sb){ const k=sb.dataset.vk;
+      if(k===valKey) valDir=-valDir; else { valKey=k; valDir=k==='ticker'?1:-1; }
+      setPref('valKey',valKey); setPref('valDir',valDir); return valuation(); }
+    const tb=e.target.closest('[data-vt]');
+    if(tb){ valOpen = valOpen===tb.dataset.vt ? null : tb.dataset.vt; return valuation(); }
+  };
+}
+
 async function fund(){
   if(fundView==='matrix'){
     $('#main').innerHTML=`<div class="card full"><div class="row" style="justify-content:space-between">
@@ -1374,8 +1584,14 @@ async function syncv(){
     fundamentals:{title:`Fundamentals refresh — ${MKT.label}`,
       short:'fundamentals',cadence:'run weekly',
       desc:'Refreshes company metrics for every holding, using the metric set that matters for '+
-           'each sector. Fills the “not loaded” rows on the Fundamentals tab.'}};
-  const meta=META[k];
+           'each sector. Fills the “not loaded” rows on the Fundamentals tab.'},
+    valuations:{title:`Intrinsic-value inputs — ${MKT.label}`,
+      short:'valuations',cadence:'run after each earnings season',
+      desc:'Pulls three fiscal years of operating cash flow, capex, pre-tax income, '+
+           'depreciation, diluted EPS and diluted shares from the latest annual filing. '+
+           'These are what the Intrinsic value tab computes from; without them it '+
+           'withholds the figure rather than guessing.'}};
+  const meta=META[k]||META.daily;
   const [pr,co,bk]=await Promise.all([get('/api/sync/prompt?kind='+k+'&market='+STATE.market),get('/api/costs'),
                                      get('/api/backups')]);
   $('#main').innerHTML=`
@@ -1391,6 +1607,7 @@ async function syncv(){
     <span class="seg">
      <button data-k="daily" aria-pressed="${k==='daily'}">Daily delta</button>
      <button data-k="fundamentals" aria-pressed="${k==='fundamentals'}">Fundamentals</button>
+     <button data-k="valuations" aria-pressed="${k==='valuations'}">Intrinsic value</button>
     </span></div>
    <div class="prhead"><b>${meta.title}</b><span class="mut">${meta.cadence}</span></div>
    <p class="mut" style="margin:8px 0 10px">${meta.desc}</p>

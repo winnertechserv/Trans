@@ -66,5 +66,17 @@
   },
   "ticker_aliases": {},
   "demergers": {},
-  "splits": {}
+  "splits": {},
+  "_valuation_note": "Intrinsic value dials, read by app/valuation.py. All optional \u2014 the defaults below are what it uses if this block is absent. discount_rate is your hurdle, terminal_growth the perpetuity rate after the projection window (it must stay below the hurdle), growth_cap bounds how far a short CAGR may be extrapolated in either direction, and growth holds per-ticker overrides. maintenance_capex decides what gets subtracted from operating cash flow to reach owner earnings: \"total\" (all capex, conservative), \"depreciation\" (depreciation stands in, so capex above it counts as growth investment) or \"lesser\" (the smaller of the two). It is the single biggest lever over every figure \u2014 the same filings can differ by multiples between bases.",
+  "valuation": {
+    "discount_rate": 0.1,
+    "terminal_growth": 0.025,
+    "years": 10,
+    "growth_cap": 0.15,
+    "margin_of_safety": 0.25,
+    "maintenance_capex": "total",
+    "growth": {
+      "EXAMPLE": 0.06
+    }
+  }
 }

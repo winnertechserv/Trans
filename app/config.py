@@ -72,6 +72,23 @@ def unmatched_ok():
             for k, v in (load().get("unmatched_ok") or {}).items()}
 
 
+def valuation():
+    """The intrinsic-value dials: discount rate, terminal growth, window, caps.
+
+    Deliberately config and not code. An intrinsic value is an argument about
+    assumptions, and whose assumptions they are matters — a 10% hurdle is a default, not
+    a fact about the world. `growth` holds per-ticker overrides, for the cases where
+    three fiscal years of filings say something the next ten will not.
+
+    app/valuation.py layers this over its own defaults and shows the merged set beside
+    every figure, so a number on screen can always be traced back to the dials behind
+    it. Returned raw: the module validates, because one bad dial should fall back to its
+    default rather than take the dashboard down.
+    """
+    v = load().get("valuation")
+    return dict(v) if isinstance(v, dict) else {}
+
+
 def ticker_aliases():
     """Optional {old_symbol: new_symbol} overrides for renames we do not ship."""
     return {str(k).upper(): str(v).upper()
