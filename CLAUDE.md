@@ -64,10 +64,14 @@ diluted EPS and diluted shares from the latest 10-K/20-F and ends by running
 `PaymentsToAcquirePropertyPlantAndEquipment` for some and
 `PaymentsToAcquireProductiveAssets` for others, D&A has four common spellings — so try
 the synonyms before reporting a concept missing, and take only rows with empty `axises`.
-*India*: no prompt needed. Run `python3 app/in_valuations.py`, which reads the same six
-lines from Yahoo via yfinance in the TradingAgents venv and ingests them itself
+*India*: no prompt needed. Run `python3 app/yahoo_valuations.py`, which reads the same
+six lines from Yahoo via yfinance in the TradingAgents venv and ingests them itself
 (`--dry-run` to look first, ticker arguments to narrow). Do not hand-transcribe a cash
 flow statement a script can read.
+*US holdings the SEC route cannot reach*: `python3 app/yahoo_valuations.py us --gaps`.
+It fetches only holdings with no figures at all, so a figure read off a filing is never
+replaced by a vendor's, and stamps what it writes as Yahoo-sourced. Reach for it only
+after the SEC prompt has been tried and reported what it could not find.
 Either way, `python3 app/valuation.py [us|in]` then prints every holding valued four
 ways. Report the figures as mechanical estimates from the user's own assumptions, never
 as a view on what anything is worth.
@@ -176,9 +180,30 @@ regenerates them on every start; if you need them sooner, run `python3 app/sync.
   price; on `depreciation` the same filings give +15% growth (clamped) and the median
   lands 5% under it. Always say which basis produced a figure, and never change the
   basis to make a number look better.
-- **Indian valuation inputs come from Yahoo, not from a filing.** `app/in_valuations.py`
-  reads yfinance's normalised statements, so they are a step further from source than
-  the US side's SEC facts, and the consolidated-vs-standalone choice is Yahoo's. Say so
-  when quoting an Indian figure. yfinance is not a dependency of this repo — it lives in
-  the TradingAgents venv and the fetch shells out to it, so a clone without that venv
-  gets a message rather than an import error.
+- **Valuation inputs carry their source, and the two sources are not equal.**
+  `fundamentals.source` is `sec` (read off the filing as the company tagged it) or
+  `yahoo` (`app/yahoo_valuations.py`, yfinance's normalised statements — a step further
+  from source, and for an Indian name the consolidated-vs-standalone choice is Yahoo's).
+  Every Indian figure is `yahoo`; US figures are `sec` except the handful the SEC index
+  cannot serve. The Intrinsic value tab badges the Yahoo ones and leaves filings
+  unbadged. A row stored before provenance was recorded reads `unrecorded` — never let a
+  missing label default to `sec`. Say which source produced a figure when quoting one.
+  yfinance is not a dependency of this repo; it lives in the TradingAgents venv and the
+  fetch shells out to it, so a clone without that venv gets a message, not an ImportError.
+- **The SEC index is missing more than you would expect.** A company that reorganised
+  under a new CIK has no recent 10-K under the old one (BlackRock), a foreign private
+  issuer's 20-F may simply not be indexed (TSMC), and some indexed filings arrive with
+  an empty XBRL facts catalog. Check `get_sec_filing_index` unfiltered and
+  `get_sec_filing_facts_catalog` before concluding a concept is untagged — an empty
+  catalog is a different problem from a missing concept, and only the second is worth
+  trying synonyms for.
+- **A company that reports in one currency and trades in another is refused, not
+  converted.** TSMC reports in TWD and its ADR trades in USD at five ordinary shares
+  each; dividing TWD owner earnings by ordinary shares and comparing to a USD ADR price
+  put its DCF at twenty times the price. Yahoo publishes neither a year-end rate nor the
+  ADR ratio, so `yahoo_valuations.py` compares `financialCurrency` to the market's
+  currency and skips with a reason. Do not "fix" this with a spot rate.
+- **Schema changes are additive and go in `db.ADDED_COLUMNS`.** `CREATE TABLE IF NOT
+  EXISTS` does nothing to a table that already exists, so a new column in `SCHEMA`
+  reaches a fresh clone and nobody else. `db.migrate()` runs on every connect and adds
+  what is missing. Columns only — never a drop or a rewrite.

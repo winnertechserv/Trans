@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS fundamentals (
   metric TEXT NOT NULL,
   value  REAL,
   text_value TEXT,
+  source TEXT,                     -- where the figure came from: 'sec', 'yahoo', ...
   PRIMARY KEY (ticker, asof, metric)
 );
 
@@ -95,14 +96,68 @@ CREATE TABLE IF NOT EXISTS backups (
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 """
 
+# Columns added to tables that already exist in someone's database. CREATE TABLE IF NOT
+# EXISTS silently does nothing to a table that is already there, so a new column in
+# SCHEMA above reaches a fresh clone and nobody else. Each entry is (table, column,
+# declaration) and is applied only when the table exists and the column does not.
+ADDED_COLUMNS = [
+    ("fundamentals", "source", "TEXT"),
+]
+
+# The valuation inputs as they were named when `source` was added. Deliberately a frozen
+# copy rather than an import of valuation.INPUT_METRICS: this statement runs once, over
+# rows written before provenance was recorded, and a later change to that list must not
+# retroactively relabel figures nobody checked.
+_SOURCE_BACKFILL = """
+UPDATE fundamentals SET source = CASE
+    WHEN ticker IN (SELECT ticker FROM positions WHERE currency = 'INR') THEN 'yahoo'
+    ELSE 'sec' END
+ WHERE source IS NULL AND metric IN (
+   'operating_cash_flow', 'capex', 'pretax_income',
+   'depreciation_amortisation', 'eps_diluted', 'shares_diluted')
+"""
+
+
+def migrate(c):
+    """Additive schema changes for a database that predates them.
+
+    Columns only, never a drop or a rewrite: the database holds years of broker history
+    that exists nowhere else, and a migration that can lose it is not worth the tidiness.
+    Safe to call on every connect — it reads PRAGMA table_info and usually does nothing.
+    """
+    have = {r["name"] for r in c.execute("SELECT name FROM sqlite_master"
+                                         " WHERE type='table'")}
+    changed = []
+    for table, col, decl in ADDED_COLUMNS:
+        if table not in have:
+            continue                      # fresh database: SCHEMA already has the column
+        cols = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+        if col in cols:
+            continue
+        c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+        changed.append(f"{table}.{col}")
+        # Rows written before the column existed still have a knowable origin, and
+        # leaving them blank would read on screen as "source unknown" for the entire
+        # portfolio. Before this column there was exactly one route per market: SEC
+        # filing facts for US holdings, Yahoo statements for Indian ones.
+        if (table, col) == ("fundamentals", "source") and "positions" in have:
+            c.execute(_SOURCE_BACKFILL)
+    if changed:
+        c.commit()
+    return changed
+
+
 def connect():
     c = sqlite3.connect(DB_PATH)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA journal_mode=WAL")
     c.execute("PRAGMA foreign_keys=ON")
+    migrate(c)
     return c
 
 def init():
+    # connect() has already migrated anything that was there; executescript then creates
+    # whatever was not, with the current columns. New database or old, the shape matches.
     c = connect(); c.executescript(SCHEMA); c.commit(); return c
 
 def set_meta(c, k, v):

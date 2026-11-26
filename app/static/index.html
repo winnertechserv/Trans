@@ -145,6 +145,9 @@ button.link{background:none;border:0;padding:0;font:inherit;font-weight:600;colo
   cursor:pointer;text-align:left;border-bottom:1px dotted var(--line-strong)}
 button.link:hover{color:var(--acc)}
 tr.vrow.on td{background:var(--chip)}
+.src{display:inline-block;margin-left:6px;padding:0 5px;border-radius:3px;
+  border:1px solid var(--line);background:var(--chip);color:var(--mut);
+  font-size:10px;line-height:15px;vertical-align:1px;cursor:help;white-space:nowrap}
 tr.det td{background:var(--chip);padding:0}
 tr.det:hover td{background:var(--chip)}
 .detwrap{padding:4px 10px 12px}
@@ -1338,12 +1341,37 @@ function valCell(m){
     +(m.caveat?'<span class="flag" aria-label="read the caveat">†</span>':'')+`</td>`;
 }
 
+// Where the figures came from, on the row itself. Two routes feed this table — the
+// filing as the company tagged it, and a vendor's normalised rendering of it — and a
+// column of numbers that does not say which is quietly claiming they are the same kind
+// of thing. Only the non-authoritative ones are badged: an unlabelled row is a filing,
+// which is what the table is for, and badging every row would make the distinction
+// invisible again.
+const SRCTAG={yahoo:'Yahoo',unknown:'?'};
+const SRCLABEL={sec:'SEC filing',yahoo:'Yahoo',unknown:'unrecorded'};
+// Badged per row only where the market is mixed. Every Indian figure comes from Yahoo,
+// and forty identical badges say nothing a sentence above the table cannot — worse,
+// they train the eye to skip the badge in the one market where it carries information.
+function valSrc(r,uniform){
+  if(uniform) return '';
+  const ss=(r.sources||[]).filter(x=>x!=='sec');
+  if(!ss.length) return '';
+  return ss.map(x=>`<span class="src" data-tip="${esc(r.source_note||'')}">`
+    +`${esc(SRCTAG[x]||x)}</span>`).join('');
+}
+
 function valInputs(r){
   const i=r.inputs;
   if(!i) return `<p class="mut">${esc(r.note||'No inputs on file.')}</p>`;
   const row=(k,v,note)=>`<tr><td>${k}</td><td>${v}</td>
     <td class="mut txt">${note||''}</td></tr>`;
+  // Per fiscal year, because a holding can be mixed: a gap filled from a vendor for one
+  // year sits beside filing figures for the others, and the growth rate spans both.
+  const years=(i.history||[]).map(h=>`${esc(h.asof)} ${(h.sources||[])
+    .map(x=>esc(SRCLABEL[x]||x)).join('+')||'—'}`).join(' · ');
   return `<table class="sub"><tbody>
+   ${row('Source',(i.source_labels||[]).map(esc).join(' + ')||'—',
+      esc(i.source_note||'')+(years?`<br>${years}`:''))}
    ${row('Operating cash flow',vbig(i.operating_cash_flow),`fiscal year ending ${esc(i.asof)}`)}
    ${row('Capital expenditure',vbig(i.capex),'as reported')}
    ${row('Maintenance capex',vbig(i.maintenance_capex),
@@ -1374,6 +1402,10 @@ async function valuation(){
   const a=d.assumptions, MS=d.methods;
   const live=d.rows.filter(r=>!r.skipped), na=d.rows.filter(r=>r.skipped);
   const valued=live.filter(r=>r.median!=null);
+  // One source across the whole market, or a mixture? It decides whether provenance
+  // belongs in a sentence or on every row.
+  const srcs=[...new Set(live.flatMap(r=>r.sources||[]))].sort();
+  const uniform=srcs.length===1?srcs[0]:null;
   const pick=r=>valKey==='ticker'?r.ticker
     :MS.some(m=>m.key===valKey)?r.methods[valKey].per_share:r[valKey];
   const rows=live.slice().sort((x,y)=>{
@@ -1403,6 +1435,14 @@ async function valuation(){
     margin of safety <b>${pct(a.margin_of_safety,0)}</b> ·
     maintenance capex <b>${esc(a.maintenance_capex)}</b>.
     These are yours to set, under <code>valuation</code> in <code>config.json</code>.</p>
+   <p class="mut">${uniform?`Every figure below came from
+     <b>${esc(SRCLABEL[uniform]||uniform)}</b>${uniform==='yahoo'?`: normalised
+     statements, a step further from the filing than the document itself, and the
+     consolidated-versus-standalone choice is Yahoo's rather than yours`:''}.`
+    :srcs.length>1?`Figures come from more than one source — rows marked
+     <span class="src">Yahoo</span> fall back to Yahoo's normalised statements because
+     the SEC index carries no readable annual report for them. Unmarked rows were read
+     from the filing.`:''}</p>
    ${valued.length?'':`<div class="banner">No holding in this market has the cash-flow
     figures these formulas need. Say <b>refresh valuations</b> in Claude Code — it
     pulls SEC filing facts for US holdings and Yahoo statements for Indian ones.</div>`}
@@ -1418,7 +1458,7 @@ async function valuation(){
      const open=valOpen===r.ticker;
      return `<tr class="vrow${open?' on':''}">
       <td><button type="button" class="link" data-vt="${esc(r.ticker)}"
-        aria-expanded="${open}">${esc(r.ticker)}</button>
+        aria-expanded="${open}">${esc(r.ticker)}</button>${valSrc(r,uniform)}
         ${r.name?`<div class="cname">${esc(r.name)}</div>`:''}</td>
       <td class="num">${usd(r.price,2)}</td>
       ${MS.map(m=>valCell(r.methods[m.key])).join('')}

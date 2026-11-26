@@ -13,12 +13,12 @@ from tests.fixtures import TempDB  # noqa: F401
 import valuation as V
 
 
-def facts(db, ticker, year, **metrics):
-    """Write one fiscal year of valuation inputs."""
+def facts(db, ticker, year, source=None, **metrics):
+    """Write one fiscal year of valuation inputs. `source` defaults to unrecorded."""
     for m, v in metrics.items():
         db.conn.execute(
-            "INSERT OR REPLACE INTO fundamentals(ticker,asof,metric,value,text_value)"
-            " VALUES(?,?,?,?,NULL)", (ticker, year, m, v))
+            "INSERT OR REPLACE INTO fundamentals(ticker,asof,metric,value,text_value,"
+            "source) VALUES(?,?,?,?,NULL,?)", (ticker, year, m, v, source))
     db.conn.commit()
 
 
@@ -38,9 +38,9 @@ CLEAN = [
 ]
 
 
-def seed(db, ticker="XYZ", series=CLEAN):
+def seed(db, ticker="XYZ", series=CLEAN, source="sec"):
     for year, m in series:
-        facts(db, ticker, year, **m)
+        facts(db, ticker, year, source=source, **m)
 
 
 class Assumptions(unittest.TestCase):
@@ -423,8 +423,8 @@ class Results(unittest.TestCase):
             self.assertTrue(all(m["label"] and m["detail"] for m in res["methods"]))
 
 
-class IndiaFeed(unittest.TestCase):
-    """app/in_valuations.py — the Yahoo pull that gives Indian holdings their inputs.
+class YahooFeed(unittest.TestCase):
+    """app/yahoo_valuations.py — the Yahoo pull, for India always and the US in gaps.
 
     The network half is not tested here; what matters is that the module stays
     importable and honest on a machine with no TradingAgents venv, picks the right
@@ -432,27 +432,27 @@ class IndiaFeed(unittest.TestCase):
     """
 
     def test_it_asks_only_for_the_six_lines_the_engine_consumes(self):
-        import in_valuations as IV
+        import yahoo_valuations as IV
         self.assertEqual(sorted(m for m, _w, _f in IV.ROW_MAP.values()),
                          sorted(V.INPUT_METRICS))
 
     def test_capex_is_the_only_line_taken_as_a_magnitude(self):
         # Yahoo reports capital expenditure as a negative cash outflow; valuation.py
         # subtracts it, so a sign slip here would add capex to owner earnings instead.
-        import in_valuations as IV
+        import yahoo_valuations as IV
         flipped = [m for m, _w, f in IV.ROW_MAP.values() if f]
         self.assertEqual(flipped, ["capex"])
 
     def test_every_row_comes_from_a_statement_the_worker_actually_fetches(self):
-        import in_valuations as IV
+        import yahoo_valuations as IV
         self.assertEqual({w for _m, w, _f in IV.ROW_MAP.values()},
                          {"cashflow", "income_stmt"})
 
-    def test_only_indian_equity_holdings_are_fetched(self):
+    def test_only_indian_equity_holdings_are_fetched_by_default(self):
         # Funds, bonds and SGBs have no cash flow statement of their own, and US
         # holdings come from SEC facts instead. Either would be a wasted round trip and
         # a row of nonsense in the table.
-        import in_valuations as IV
+        import yahoo_valuations as IV
         with TempDB() as db:
             db.position("DIXON", 10, 100.0, broker="zerodha", currency="INR",
                         exchange="NSE")
@@ -462,22 +462,225 @@ class IndiaFeed(unittest.TestCase):
             self.assertEqual(IV.holdings(db.conn), [("DIXON", "DIXON.NS")])
 
     def test_a_bse_holding_gets_the_bse_suffix(self):
-        import in_valuations as IV
+        import yahoo_valuations as IV
         with TempDB() as db:
             db.position("ABC", 1, 10.0, broker="zerodha", currency="INR", exchange="BSE")
             self.assertEqual(IV.holdings(db.conn), [("ABC", "ABC.BO")])
+
+    def test_a_fund_is_skipped_even_though_yahoo_would_answer(self):
+        # Yahoo will happily return cash-flow rows for an ETF. They describe the fund,
+        # not a business, and storing them would put a figure under a column the
+        # Intrinsic value tab deliberately leaves empty.
+        import yahoo_valuations as IV
+        import config as CFG
+        with TempDB() as db:
+            db.position("VOO", 1, 500.0)
+            db.position("ACME", 1, 100.0)
+            # TempDB restores the real cache on exit.
+            CFG._cache = {"ticker_sectors": {"VOO": "broad_etf", "ACME": "software"}}
+            self.assertEqual(IV.holdings(db.conn, "us"), [("ACME", "ACME")])
+
+    def test_a_us_holding_takes_no_exchange_suffix(self):
+        import yahoo_valuations as IV
+        with TempDB() as db:
+            db.position("ACME", 1, 100.0)
+            self.assertEqual(IV.holdings(db.conn, "us"), [("ACME", "ACME")])
+
+    def test_gaps_is_only_the_holdings_with_nothing_on_file(self):
+        # The guarantee that makes --gaps safe to run against the US market: a holding
+        # whose figures were read off a filing is never overwritten with a vendor's.
+        import yahoo_valuations as IV
+        with TempDB() as db:
+            seed(db, "ACME", source="sec")
+            pairs = [("ACME", "ACME"), ("ZZC", "ZZC")]
+            self.assertEqual(IV.gaps(db.conn, pairs), [("ZZC", "ZZC")])
+
+    def test_a_holding_with_only_an_unrelated_metric_still_counts_as_a_gap(self):
+        # A stored company name is not a cash flow statement.
+        import yahoo_valuations as IV
+        with TempDB() as db:
+            db.conn.execute("INSERT INTO fundamentals(ticker,asof,metric,text_value)"
+                            " VALUES('ZZC','2025-03-31','name','Zed')")
+            db.conn.commit()
+            self.assertEqual(IV.gaps(db.conn, [("ZZC", "ZZC")]), [("ZZC", "ZZC")])
+
+    def test_the_worker_is_told_which_currency_the_holding_is_priced_in(self):
+        # TSMC reports in TWD and its ADR trades in USD at five ordinary shares each,
+        # which lands the DCF at twenty times the share price and reads as a finding.
+        # The worker can only refuse that if it is told what the price is denominated
+        # in, so the argument has to survive refactoring.
+        import yahoo_valuations as IV
+        self.assertIn("WANT = sys.argv[2]", IV._WORKER)
+        self.assertIn("financialCurrency", IV._WORKER)
+
+    def test_every_row_written_is_stamped_yahoo(self):
+        import yahoo_valuations as IV
+        self.assertEqual(IV.SOURCE, "yahoo")
+        self.assertIn(IV.SOURCE, V.SOURCE_LABEL)
 
     def test_no_virtualenv_is_reported_rather_than_crashing(self):
         # A clone without TradingAgents is a normal state, not a broken one. TempDB
         # empties the config cache, which is also what a machine with no venv looks
         # like — and it keeps this test off the network, which a unit suite has no
         # business touching.
-        import in_valuations as IV
+        import yahoo_valuations as IV
         with TempDB():
             self.assertIsNone(IV.venv_python())
             rows, problems = IV.fetch([("DIXON", "DIXON.NS")])
             self.assertEqual(rows, [])
             self.assertIn("virtualenv", " ".join(problems.values()))
+
+
+class Provenance(unittest.TestCase):
+    """Which source a figure came from, and whether the screen can tell.
+
+    Two routes feed the same six metrics: SEC filing facts, read as the company tagged
+    them, and Yahoo's normalised rendering of the same statements. They are not
+    interchangeable, and once both are in one table the difference is invisible unless
+    every row carries it. The failure mode worth guarding is not a wrong label — it is
+    a *confident* label on a row that never had one.
+    """
+
+    def test_a_figure_remembers_where_it_came_from(self):
+        with TempDB() as db:
+            seed(db, "XYZ", source="sec")
+            self.assertEqual(V.sources(db.conn, "XYZ"), {"sec"})
+            self.assertEqual(V.value(db.conn, "XYZ")["sources"], ["sec"])
+
+    def test_an_unlabelled_row_is_unknown_not_assumed_to_be_a_filing(self):
+        # The quiet disaster: a legacy row defaulting to "sec" and reading on screen as
+        # something that was checked against a document.
+        with TempDB() as db:
+            seed(db, "XYZ", source=None)
+            self.assertEqual(V.sources(db.conn, "XYZ"), {V.UNKNOWN_SOURCE})
+            self.assertNotIn("sec", V.value(db.conn, "XYZ")["sources"])
+
+    def test_a_mixture_is_spelled_out_rather_than_reduced_to_one(self):
+        with TempDB() as db:
+            for year, m in CLEAN[:2]:
+                facts(db, "XYZ", year, source="sec", **m)
+            facts(db, "XYZ", CLEAN[2][0], source="yahoo", **CLEAN[2][1])
+            v = V.value(db.conn, "XYZ")
+            self.assertEqual(v["sources"], ["sec", "yahoo"])
+            self.assertIn("mixed", v["source_note"])
+
+    def test_the_year_a_vendor_filled_is_identifiable(self):
+        # "Mixed sources" is only useful if the detail says which years. A growth rate
+        # spanning both routes is the thing a reader needs to be able to find.
+        with TempDB() as db:
+            for year, m in CLEAN[:2]:
+                facts(db, "XYZ", year, source="sec", **m)
+            facts(db, "XYZ", CLEAN[2][0], source="yahoo", **CLEAN[2][1])
+            by_year = {h["asof"]: h["sources"]
+                       for h in V.value(db.conn, "XYZ")["inputs"]["history"]}
+            self.assertEqual(by_year["2023-12-31"], ["sec"])
+            self.assertEqual(by_year["2025-12-31"], ["yahoo"])
+
+    def test_a_holding_with_no_figures_claims_no_source(self):
+        with TempDB() as db:
+            v = V.value(db.conn, "NONE")
+            self.assertEqual(v["sources"], [])
+            self.assertIsNone(v["source_note"])
+
+    def test_every_source_has_a_label_and_a_description(self):
+        for k in ("sec", "yahoo", V.UNKNOWN_SOURCE):
+            self.assertIn(k, V.SOURCE_LABEL)
+            self.assertIn(k, V.SOURCE_DETAIL)
+
+    def test_the_yahoo_description_says_it_is_not_the_filing(self):
+        # The whole point of the badge. If this sentence ever softens into "market
+        # data", the distinction it exists to draw has been lost.
+        self.assertIn("normalised", V.SOURCE_DETAIL["yahoo"])
+
+
+class Ingest(unittest.TestCase):
+    """How provenance gets into the table in the first place."""
+
+    def test_the_envelope_stamps_every_row_it_carries(self):
+        import ingest as I
+        with TempDB() as db:
+            I.ingest_envelope(db.conn, {
+                "kind": "fundamentals", "source": "yahoo",
+                "data": [{"ticker": "ACME", "asof": "2025-03-31",
+                          "metric": "operating_cash_flow", "value": 10.0}]})
+            self.assertEqual(V.sources(db.conn, "ACME"), {"yahoo"})
+
+    def test_a_row_may_override_the_envelope(self):
+        import ingest as I
+        with TempDB() as db:
+            I.ingest_envelope(db.conn, {
+                "kind": "fundamentals", "source": "yahoo",
+                "data": [{"ticker": "ACME", "asof": "2025-03-31", "source": "sec",
+                          "metric": "operating_cash_flow", "value": 10.0}]})
+            self.assertEqual(V.sources(db.conn, "ACME"), {"sec"})
+
+    def test_an_envelope_with_no_source_stores_none(self):
+        import ingest as I
+        with TempDB() as db:
+            I.ingest_envelope(db.conn, {
+                "kind": "fundamentals",
+                "data": [{"ticker": "ACME", "asof": "2025-03-31",
+                          "metric": "operating_cash_flow", "value": 10.0}]})
+            self.assertEqual(V.sources(db.conn, "ACME"), {V.UNKNOWN_SOURCE})
+
+    def test_an_overwrite_does_not_inherit_the_old_label(self):
+        # Re-ingesting the same fiscal year from an unlabelled source must not leave
+        # the previous "sec" stamp sitting on a figure that no longer came from there.
+        import ingest as I
+        with TempDB() as db:
+            row = {"ticker": "ACME", "asof": "2025-03-31",
+                   "metric": "operating_cash_flow", "value": 10.0}
+            I.ingest_envelope(db.conn, {"kind": "fundamentals", "source": "sec",
+                                        "data": [row]})
+            I.ingest_envelope(db.conn, {"kind": "fundamentals", "data": [dict(row)]})
+            self.assertEqual(V.sources(db.conn, "ACME"), {V.UNKNOWN_SOURCE})
+
+
+class Migration(unittest.TestCase):
+    """Adding a column to a database that already holds years of history."""
+
+    def test_adding_a_column_twice_is_a_no_op(self):
+        with TempDB() as db:
+            self.assertEqual(db.D.migrate(db.conn), [])
+
+    def test_an_older_database_gains_the_column_and_keeps_its_rows(self):
+        with TempDB() as db:
+            c = db.conn
+            c.execute("DROP TABLE fundamentals")
+            c.execute("CREATE TABLE fundamentals (ticker TEXT NOT NULL,"
+                      " asof TEXT NOT NULL, metric TEXT NOT NULL, value REAL,"
+                      " text_value TEXT, PRIMARY KEY (ticker, asof, metric))")
+            c.execute("INSERT INTO fundamentals(ticker,asof,metric,value)"
+                      " VALUES('ACME','2025-03-31','operating_cash_flow',10.0)")
+            c.commit()
+            self.assertEqual(db.D.migrate(c), ["fundamentals.source"])
+            self.assertEqual(c.execute("SELECT value FROM fundamentals").fetchone()[0],
+                             10.0)
+
+    def test_the_backfill_reads_a_market_off_the_holding_not_a_guess(self):
+        # Before the column existed there was exactly one route per market. Nothing
+        # else is knowable in hindsight, so nothing else is claimed.
+        with TempDB() as db:
+            c = db.conn
+            db.position("ACME", 1, 10.0)                                   # USD
+            db.position("ZZC", 1, 10.0, broker="zerodha", currency="INR")
+            c.execute("DROP TABLE fundamentals")
+            c.execute("CREATE TABLE fundamentals (ticker TEXT NOT NULL,"
+                      " asof TEXT NOT NULL, metric TEXT NOT NULL, value REAL,"
+                      " text_value TEXT, PRIMARY KEY (ticker, asof, metric))")
+            for t in ("ACME", "ZZC"):
+                c.execute("INSERT INTO fundamentals(ticker,asof,metric,value)"
+                          " VALUES(?,'2025-03-31','operating_cash_flow',10.0)", (t,))
+            # A non-valuation metric has no single knowable origin and is left alone.
+            c.execute("INSERT INTO fundamentals(ticker,asof,metric,text_value)"
+                      " VALUES('ZZC','2025-03-31','name','A Fund')")
+            c.commit()
+            db.D.migrate(c)
+            got = dict(c.execute("SELECT ticker||'/'||metric, source"
+                                 " FROM fundamentals").fetchall())
+            self.assertEqual(got["ACME/operating_cash_flow"], "sec")
+            self.assertEqual(got["ZZC/operating_cash_flow"], "yahoo")
+            self.assertIsNone(got["ZZC/name"])
 
 
 class MaintenanceCapex(unittest.TestCase):

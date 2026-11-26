@@ -126,7 +126,7 @@ Values as plain numbers; ratios as decimals (0.73 not "73%").
 Then run: python3 {ROOT}/app/ingest.py inbox"""
 
 
-def in_valuations_prompt(c):
+def yahoo_valuations_prompt(c):
     """Indian holdings. A command, not a prompt.
 
     The US side has to be a prompt because only a Claude Code session can reach the
@@ -145,13 +145,13 @@ def in_valuations_prompt(c):
 
 Unlike the US side this needs no prompting — just run it:
 
-  python3 {ROOT}/app/in_valuations.py
+  python3 {ROOT}/app/yahoo_valuations.py
 
 It reads each holding's cash flow and income statements from Yahoo through yfinance,
 which lives in the TradingAgents virtualenv ({vp}) because this repo is stdlib-only. It
 takes operating cash flow, capital expenditure, depreciation and amortisation, pre-tax
 income, diluted EPS and the diluted share count for every fiscal year Yahoo carries —
-usually five — writes them to {INBOX}/{"valuation_inputs_in.json"} keyed on the period
+usually five — writes them to {INBOX}/valuation_inputs_in.json keyed on the period
 end date, and ingests them. `--dry-run` fetches and reports without writing; naming
 tickers limits it to those.
 
@@ -177,7 +177,7 @@ def valuations_prompt(c, market=None):
     """
     market = market or MK.DEFAULT
     if market == "in":
-        return in_valuations_prompt(c)
+        return yahoo_valuations_prompt(c)
     import sectors as S
     held = [t for t, _e, _a in _holdings(c, "us")
             if S.sector_of(t) != "crypto" and not S.sector_of(t).endswith("_etf")]
@@ -209,16 +209,24 @@ else is a segment or a reconciling item, and summing them double counts.
 
 Write to {INBOX}/valuation_inputs.json, one row per ticker per fiscal year, with `asof`
 set to that period's END date (the fact's end_date, not today):
-{{"kind":"fundamentals","fetched_at":"<ISO>","data":[
+{{"kind":"fundamentals","source":"sec","fetched_at":"<ISO>","data":[
   {{"ticker":"MSFT","asof":"2026-06-30","metric":"operating_cash_flow","value":182935000000}},
   {{"ticker":"MSFT","asof":"2026-06-30","metric":"capex","value":115948000000}}, ...]}}
+`"source":"sec"` on the envelope is not optional — it is what lets the Intrinsic
+value tab tell a figure read off a filing from one a vendor normalised, and an
+unlabelled envelope is stored as unrecorded rather than assumed to be a filing.
+
 Metric names exactly: operating_cash_flow, capex, pretax_income,
 depreciation_amortisation, eps_diluted, shares_diluted. Absolute currency units, not
 millions. Leave out anything the filing does not tag — valuation.py withholds the
 affected formula and says which input is missing, which is better than a zero.
 
 Then run: python3 {ROOT}/app/ingest.py inbox
-Report which tickers gained figures and which concepts were not tagged anywhere."""
+Report which tickers gained figures and which concepts were not tagged anywhere.
+A holding whose filing is missing from the index, carries no XBRL facts, or is a 20-F
+the index does not hold is not a failure to work around here — say which, and offer
+`python3 {ROOT}/app/yahoo_valuations.py us --gaps`, which fills only holdings with no
+figures at all and stamps them as Yahoo-sourced on the row."""
 
 
 def in_fundamentals_prompt(c):

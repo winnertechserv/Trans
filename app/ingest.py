@@ -381,16 +381,30 @@ def upsert_positions(c, rows, asof=None, broker="robinhood"):
                    "USD" if broker == "robinhood" else "INR"))
     return len(rows)
 
-def upsert_fundamentals(c, rows, asof=None):
+def upsert_fundamentals(c, rows, asof=None, source=None):
+    """Write metric rows. `source` says where the figures came from.
+
+    Provenance matters here in a way it does not for an order: the same metric can
+    arrive from a filing or from a data vendor's normalised version of that filing, and
+    the two are not interchangeable. A row carries its own `source` if it has one,
+    otherwise the envelope's. Neither means unknown, and unknown is stored as unknown —
+    the one thing not to do is let a missing label default to the stricter source.
+    """
     asof = asof or dt.date.today().isoformat()
     n = 0
     for r in rows:
         v = r.get("value"); tv = r.get("text_value")
         try: v = float(v) if v is not None else None
         except (TypeError, ValueError): tv, v = str(v), None
-        c.execute("INSERT INTO fundamentals(ticker,asof,metric,value,text_value) VALUES(?,?,?,?,?)"
+        src = r.get("source") or source
+        c.execute("INSERT INTO fundamentals(ticker,asof,metric,value,text_value,source)"
+                  " VALUES(?,?,?,?,?,?)"
                   " ON CONFLICT(ticker,asof,metric) DO UPDATE SET value=excluded.value,"
-                  " text_value=excluded.text_value", (r["ticker"], r.get("asof", asof), r["metric"], v, tv))
+                  " text_value=excluded.text_value,"
+                  # An overwrite that cannot say where it came from must not inherit the
+                  # label of the figure it replaced.
+                  " source=excluded.source",
+                  (r["ticker"], r.get("asof", asof), r["metric"], v, tv, src))
         n += 1
     return n
 
@@ -453,6 +467,12 @@ HANDLERS = {
 def ingest_envelope(c, env):
     kind = env.get("kind")
     if kind not in HANDLERS: raise ValueError(f"unknown kind: {kind}")
+    # Fundamentals are the one kind whose origin is not implied by the kind itself:
+    # the same six cash-flow lines come from SEC filing facts or from Yahoo depending
+    # on who wrote the envelope, so the envelope says which rather than the reader
+    # guessing from the market.
+    if kind == "fundamentals":
+        return upsert_fundamentals(c, env["data"], source=env.get("source"))
     return HANDLERS[kind](c, env["data"])
 
 def run_inbox(c):

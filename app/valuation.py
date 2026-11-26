@@ -64,6 +64,40 @@ INPUT_METRICS = ("operating_cash_flow", "capex", "pretax_income",
 SKIP_SECTORS = {"broad_etf", "thematic_etf", "commodity_etf", "reit_etf", "crypto"}
 SKIP_ASSETS = {"crypto", "mf", "bond", "sgb"}
 
+# Where a figure came from. The two routes are not equivalent and the difference is not
+# cosmetic: "sec" is the number as tagged in the filing itself, "yahoo" is a vendor's
+# normalised rendering of it, which for an Indian name also silently settles the
+# consolidated-versus-standalone question. A row stored before this was recorded is
+# UNKNOWN_SOURCE and says so — the one thing worse than a missing label is a guessed one.
+UNKNOWN_SOURCE = "unknown"
+SOURCE_LABEL = {"sec": "SEC filing", "yahoo": "Yahoo", UNKNOWN_SOURCE: "unrecorded"}
+SOURCE_DETAIL = {
+    "sec": "read from the company's own filing, as tagged in its XBRL facts",
+    "yahoo": "Yahoo's normalised statements, a step further from the filing than the "
+             "document itself — and for an Indian holding the consolidated-versus-"
+             "standalone choice is Yahoo's, not yours",
+    UNKNOWN_SOURCE: "stored before this dashboard recorded where figures came from — "
+                    "refresh the valuations to stamp it",
+}
+
+
+def source_note(srcs):
+    """One sentence naming the provenance of a holding's figures, or None.
+
+    Returns None only for a holding with no figures at all. A mixture is spelled out
+    rather than reduced to the dominant source: if three years came off the filing and
+    one came from a vendor, the row that averages them is not purely either.
+    """
+    srcs = sorted(s for s in srcs if s)
+    if not srcs:
+        return None
+    if len(srcs) == 1:
+        s = srcs[0]
+        return f"{SOURCE_LABEL.get(s, s)} — {SOURCE_DETAIL.get(s, 'source not described')}"
+    return ("mixed sources: " + ", ".join(SOURCE_LABEL.get(s, s) for s in srcs)
+            + ". Figures from different routes are not strictly comparable; open the "
+              "history to see which years came from where")
+
 # How close g may come to the discount rate before the Gordon perpetuity stops meaning
 # anything. Not a dial: it is a property of the formula, not a preference.
 NARROW_GAP = 0.03
@@ -146,14 +180,28 @@ def assumptions(cfg=None):
 
 
 def _facts(c, ticker):
-    """{metric: [(asof, value), ...]} oldest first, for this ticker's valuation inputs."""
-    out = {}
+    """({metric: [(asof, value, source), ...]} oldest first, {sources used}).
+
+    The sources come back alongside the figures rather than being looked up separately
+    because they are a property of the individual rows, not of the ticker: a holding
+    the SEC route could not reach is filled from Yahoo, and one whose filing was read
+    directly is not. A row written before provenance was recorded has none, and that is
+    reported as unknown rather than guessed at.
+    """
+    out, srcs = {}, set()
     qs = ",".join("?" * len(INPUT_METRICS))
-    for r in c.execute("SELECT metric,asof,value FROM fundamentals"
+    for r in c.execute("SELECT metric,asof,value,source FROM fundamentals"
                        f" WHERE ticker=? AND metric IN ({qs}) AND value IS NOT NULL"
                        " ORDER BY asof", (ticker.upper(), *INPUT_METRICS)):
-        out.setdefault(r["metric"], []).append((r["asof"], r["value"]))
-    return out
+        src = r["source"] or UNKNOWN_SOURCE
+        out.setdefault(r["metric"], []).append((r["asof"], r["value"], src))
+        srcs.add(src)
+    return out, srcs
+
+
+def sources(c, ticker):
+    """{source} across every valuation input on file for this ticker."""
+    return _facts(c, ticker)[1]
 
 
 def history(c, ticker, basis=DEFAULT_CAPEX_BASIS):
@@ -170,13 +218,19 @@ def history(c, ticker, basis=DEFAULT_CAPEX_BASIS):
     That is the right answer, not a coincidence: if replacing what wore out costs
     exactly what was written off, nothing is left to adjust.
     """
-    f = _facts(c, ticker)
-    dates = sorted({d for s in f.values() for d, _ in s})
+    f, _srcs = _facts(c, ticker)
+    dates = sorted({d for s in f.values() for d, _, _ in s})
     rows = []
     for d in dates:
-        row = {"asof": d}
+        row, year_srcs = {"asof": d}, set()
         for m in INPUT_METRICS:
-            row[m] = next((v for dd, v in f.get(m, []) if dd == d), None)
+            hit = next(((v, sc) for dd, v, sc in f.get(m, []) if dd == d), None)
+            row[m] = hit[0] if hit else None
+            if hit:
+                year_srcs.add(hit[1])
+        # Per year, not per holding: a gap filled from a vendor for one fiscal year
+        # sits next to filing figures for the others, and the growth rate spans both.
+        row["sources"] = sorted(year_srcs)
         cfo, capex = row["operating_cash_flow"], row["capex"]
         da, pre = row["depreciation_amortisation"], row["pretax_income"]
         maint = maintenance_capex(capex, da, basis)
@@ -364,11 +418,13 @@ def value(c, ticker, price=None, a=None):
     ticker = ticker.upper()
     basis = a["maintenance_capex"]
     hist = history(c, ticker, basis)
+    srcs = sources(c, ticker)
     out = {"ticker": ticker, "price": price,
            "methods": {m: {"per_share": None, "note": None, "caveat": None}
                        for m in METHODS},
            "inputs": None, "note": None, "median": None, "spread": None,
-           "n_methods": 0, "buy_below": None, "upside": None}
+           "n_methods": 0, "buy_below": None, "upside": None,
+           "sources": sorted(srcs), "source_note": source_note(srcs)}
     if not hist:
         out["note"] = ("no cash-flow figures on file — say `refresh valuations` in "
                        "Claude Code, which pulls SEC filing facts for US holdings and "
@@ -384,6 +440,10 @@ def value(c, ticker, price=None, a=None):
                        last["eps_diluted"])
     out["inputs"] = {
         "asof": last["asof"], "years_of_history": len(hist),
+        "sources": sorted(srcs), "source_note": source_note(srcs),
+        "source_labels": [SOURCE_LABEL.get(x, x) for x in sorted(srcs)],
+        "history": [{"asof": h["asof"], "sources": h["sources"],
+                     "owner_earnings": h["owner_earnings"]} for h in hist],
         "operating_cash_flow": last["operating_cash_flow"], "capex": last["capex"],
         "maintenance_capex": last["maintenance_capex"],
         "maintenance_capex_basis": basis,
@@ -462,6 +522,7 @@ def results(c, market=None):
             v = {"ticker": t, "price": price, "median": None, "buy_below": None,
                  "upside": None, "inputs": None,
                  "spread": None, "n_methods": 0,
+                 "sources": [], "source_note": None,
                  "methods": {m: {"per_share": None, "note": "not applicable",
                                  "caveat": None} for m in METHODS},
                  "note": "a fund, commodity or crypto holding has no owner earnings — "
