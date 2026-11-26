@@ -89,6 +89,7 @@ RENAMES = {
     "SETFGOLD": "SBIGETS",       # SBI Gold ETF, symbol changed; 1:100 split
     "PHILIPCARB": "PCBL",        # Phillips Carbon Black -> PCBL (2023); split
     "MOTHERSUMI": "MOTHERSON",   # Motherson Sumi -> Samvardhana Motherson; bonus
+    "MINDAIND": "UNOMINDA",      # Minda Industries -> UNO Minda (2022); 1:1 bonus
 }
 
 

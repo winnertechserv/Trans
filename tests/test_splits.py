@@ -114,5 +114,56 @@ class AppliedToBookedProfit(unittest.TestCase):
             self.assertAlmostEqual(log, sum(x["realized"] for x in d["series"]))
 
 
+class Shortfalls(unittest.TestCase):
+    """The invariant worth enforcing: no sale may go unmatched for want of a split.
+
+    BYDDY is the case this is built from — 22 shares bought, 47 sold, and 25 shares'
+    proceeds quietly absent from both booked profit and XIRR.
+    """
+
+    def test_a_clean_history_reports_nothing(self):
+        with TempDB() as db:
+            db.buy("X", "2024-01-01", 10, 100.0)
+            db.sell("X", "2024-06-01", 4, 150.0)
+            self.assertEqual(S.shortfalls(db.conn, known={}, demergers={}), {})
+
+    def test_selling_more_than_was_bought_is_reported(self):
+        with TempDB() as db:
+            db.buy("X", "2024-01-01", 22, 32.62)
+            db.sell("X", "2024-06-01", 47, 10.01)
+            self.assertAlmostEqual(
+                S.shortfalls(db.conn, known={}, demergers={})["X"], 25)
+
+    def test_the_confirmed_split_clears_it(self):
+        with TempDB() as db:
+            db.buy("X", "2024-01-01", 22, 32.62)
+            db.sell("X", "2024-06-01", 47, 10.01)
+            known = {"X": [{"date": "2024-03-01", "ratio": 3}]}
+            self.assertEqual(S.shortfalls(db.conn, known=known, demergers={}), {})
+
+    def test_every_short_sale_is_counted_not_just_the_first(self):
+        with TempDB() as db:
+            db.buy("X", "2024-01-01", 5, 100.0)
+            db.sell("X", "2024-03-01", 8, 90.0)      # 3 short
+            db.sell("X", "2024-06-01", 4, 80.0)      # 4 more
+            self.assertAlmostEqual(
+                S.shortfalls(db.conn, known={}, demergers={})["X"], 7)
+
+    def test_a_demerger_child_is_not_a_failure(self):
+        """Its basis stays whole with the parent, so having no purchase row is correct."""
+        with TempDB() as db:
+            db.sell("KID", "2024-06-01", 12, 50.0)
+            self.assertIn("KID", S.shortfalls(db.conn, known={}, demergers={}))
+            self.assertEqual(
+                S.shortfalls(db.conn, known={}, demergers={"KID": "PARENT"}), {})
+
+    def test_a_dividend_row_is_not_mistaken_for_a_trade(self):
+        with TempDB() as db:
+            db.buy("X", "2024-01-01", 10, 100.0)
+            db.dividend("X", "2024-03-01", 25.0)
+            db.sell("X", "2024-06-01", 10, 120.0)
+            self.assertEqual(S.shortfalls(db.conn, known={}, demergers={}), {})
+
+
 if __name__ == "__main__":
     unittest.main()

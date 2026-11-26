@@ -59,6 +59,19 @@ def splits():
     return out
 
 
+def unmatched_ok():
+    """{ticker: reason} — holdings whose purchase rows are known not to exist.
+
+    Shares allotted in a fund's NFO, bought in the primary market, or otherwise never
+    written to the broker's equity tradebook. The FIFO invariant in
+    scripts/check_clean.py fails on every other shortfall, because that is what an
+    absent split looks like. Each entry is a claim someone checked, so it carries the
+    reason with it; an empty reason is still an entry, but a useless one.
+    """
+    return {str(k).upper(): str(v)
+            for k, v in (load().get("unmatched_ok") or {}).items()}
+
+
 def ticker_aliases():
     """Optional {old_symbol: new_symbol} overrides for renames we do not ship."""
     return {str(k).upper(): str(v).upper()

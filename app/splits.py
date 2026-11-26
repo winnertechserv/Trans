@@ -30,6 +30,7 @@ import os, sys, json, datetime as dt
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import db as D
 import config as CFG
+import markets as M
 
 # Ratios seen in Indian corporate actions: 1:1 bonus is 2x, 1:2 bonus 1.5x, and so on.
 RATIOS = [1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 20, 50, 100]
@@ -101,6 +102,58 @@ def infer(rows, held_qty, broker_avg):
                     continue
             hits.append((sd, ratio))
     return sorted({r for _, r in hits}), sorted({d for d, _ in hits})
+
+
+def shortfalls(c, known=None, demergers=None):
+    """{ticker: sell quantity FIFO could not match} with confirmed actions applied.
+
+    `unmatched` below asks "is anything wrong at all", with no splits applied, because
+    that is the set worth proposing ratios for. This asks the opposite question — what
+    is *still* wrong once the ratios are in — and that is the one worth enforcing on
+    every commit. A sale FIFO cannot match is not an error anyone sees: the ticker is
+    dropped from booked profit and its proceeds vanish from the cash flows XIRR is
+    built on. BYDDY sold 47 shares against 22 ever bought, and the missing 25 shares'
+    proceeds overstated the loss by $250 in silence.
+
+    Demerger children are excluded. They have no purchase row by design — the basis is
+    deliberately left whole with the parent — so a shortfall there is the correct state
+    and not something a check should fail on.
+    """
+    known = CFG.splits() if known is None else known
+    demergers = CFG.demergers() if demergers is None else demergers
+    out = {}
+    for r in c.execute("SELECT DISTINCT ticker FROM transactions"
+                       " WHERE type IN ('buy','sell') ORDER BY ticker"):
+        t = r["ticker"]
+        if M.demerged_from(t, demergers):
+            continue
+        events = known.get(t.upper(), [])
+        lots, applied, short = [], 0, 0.0
+        for row in _rows(c, t):
+            while applied < len(events) and events[applied]["date"] <= row["date"]:
+                f = events[applied]["ratio"]
+                for lot in lots:
+                    lot[0] *= f
+                    lot[1] /= f
+                applied += 1
+            q = row["quantity"] or 0.0
+            if row["type"] == "buy":
+                lots.append([q, row["price"] or 0.0])
+                continue
+            if row["type"] != "sell":
+                continue
+            need = q
+            while need > 1e-6 and lots:
+                take = min(need, lots[0][0])
+                lots[0][0] -= take
+                need -= take
+                if lots[0][0] <= 1e-6:
+                    lots.pop(0)
+            if need > 1e-6:
+                short += need          # keep going: a later sale can be short too
+        if short > 1e-6:
+            out[t] = short
+    return out
 
 
 def unmatched(c):
