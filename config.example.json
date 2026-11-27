@@ -80,5 +80,19 @@
     "growth": {
       "EXAMPLE": 0.06
     }
+  },
+  "_neff_note": "John Neff's low-P/E screen, read by app/neff.py. Every dial is optional and the values below are the defaults. benchmarks is the one thing with no default: steps 2, 5 and 6 compare a stock with the market, and nothing shipped can know which index you measure against or what it currently costs. Give each market a pe, a yield and a growth rate as fractions, or type them into the Neff screen, where they are saved in the database and win over this file. min_roe is not Neff's — set it to null to drop that rule. growth_cap bounds a growth rate the screen derived for itself from past filings; a rate you type is never capped.",
+  "neff": {
+    "pe_floor": 5,
+    "rel_pe_low": 0.4,
+    "rel_pe_high": 0.6,
+    "min_growth": 0.07,
+    "max_growth": 0.2,
+    "trr_multiple": 2,
+    "min_roe": 0.15,
+    "growth_cap": 0.25,
+    "benchmarks": {
+      "us": {"label": "the index you compare against", "pe": null, "yield": null, "growth": null, "asof": null}
+    }
   }
 }

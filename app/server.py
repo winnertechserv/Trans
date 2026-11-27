@@ -8,7 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.dirname(HERE))
 import db as D, analytics as A, sync as SY, costs as C, sectors as S, ingest as I
 import backup as B, config as CFG, analysis as AN, explain as EX, markets as MK
-import valuation as V
+import valuation as V, neff as NF
 
 STATIC = os.path.join(HERE, "static")
 
@@ -74,6 +74,8 @@ class H(BaseHTTPRequestHandler):
             if p.startswith("/api/valuation/"):
                 t = urllib.parse.unquote(p.rsplit("/", 1)[1]).upper()
                 return self._json(V.value(c, t))
+            if p == "/api/neff":
+                return self._json({**NF.results(c, market=mk), "market_meta": MK.get(mk)})
             if p == "/api/sync/prompt":
                 k = q.get("kind", ["daily"])[0]
                 pr = SY.write_prompt_files(c)
@@ -111,6 +113,16 @@ class H(BaseHTTPRequestHandler):
                 D.log_tokens(c, "sync_ingest", "local", note=f"{total} rows")
                 return self._json({"ok": True, "rows": total, "files": files,
                                    "cursor": SY.cursor(c)})
+            if u.path == "/api/neff/save":
+                mk = MK.get(body.get("market"))["key"]
+                NF.save(c, mk, body.get("ticker"), body.get("fields") or {})
+                return self._json({"ok": True,
+                                   **NF.results(c, market=mk), "market_meta": MK.get(mk)})
+            if u.path == "/api/neff/remove":
+                mk = MK.get(body.get("market"))["key"]
+                NF.remove(c, mk, body.get("ticker"))
+                return self._json({"ok": True,
+                                   **NF.results(c, market=mk), "market_meta": MK.get(mk)})
             if u.path == "/api/analysis/explain":
                 return self._json(EX.explain(body.get("ticker"),
                                              consented=bool(body.get("consented"))))

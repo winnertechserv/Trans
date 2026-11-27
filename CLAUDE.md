@@ -83,6 +83,16 @@ Either way, `python3 app/valuation.py [us|in]` then prints every holding valued 
 ways. Report the figures as mechanical estimates from the user's own assumptions, never
 as a view on what anything is worth.
 
+**"neff screen" / "low P/E screen" / "total return ratio"** —
+`python3 app/neff.py [us|in]`, and the Neff screen tab. It runs John Neff's six steps
+over whatever is on file. The benchmark it needs — the market's own P/E, yield and
+growth — has no default and is not in the repo: it is set per market on the tab itself
+(saved in the database) or under `neff.benchmarks` in `config.json`, and without it the
+three relative rules stay unjudged rather than guessing. The tab is also the one place
+in this app that takes figures from the user: a typed price, EPS, dividend or pair of
+forward EPS estimates overrides the data for that stock and is remembered. Report the
+result as a filter it passed or failed, never as a view on the stock.
+
 **"backup"** — `python3 app/backup.py snapshot manual` (or POST /api/backup). Only the
 database file is copied; code lives in git, not Drive. Snapshots go to
 `<drive root>/trans`, auto-detected on macOS and Linux. Report the filename and
@@ -203,6 +213,23 @@ regenerates them on every start; if you need them sooner, run `python3 app/sync.
   roughly right for a steady one, and it is why Microsoft's owner earnings look thin.
   The dials live in `config.json` under `valuation`; the figures are only as good as
   they are, so present them as the user's own assumptions made arithmetic.
+- **Neff's screen is six steps and three outcomes per rule.** `app/neff.py` computes
+  P/E, relative P/E, yield, growth, the total return ratio `(growth% + yield%) / P/E`
+  and that ratio against the market's. A rule is pass, fail, or *could not be judged* —
+  the third is not a soft fail, and collapsing it would mark every company with no
+  dividend figure as a Neff reject on a rule nobody ran. Only `rel_pe` and `trr` are
+  `core`: a clean sweep means both of those ran and passed, not merely that nothing
+  failed. **Step 4 is a forecast.** Neff's rule is about expected growth; where the user
+  has typed no estimate the screen falls back to a trailing EPS CAGR, caps it at
+  `growth_cap` and says on the row that it is looking backwards. A rate the user typed
+  is never capped.
+- **A missing dividend yield is read as zero only for a company the quote source
+  otherwise covers.** That source omits the field for a non-payer rather than writing a
+  zero, so `market_cap` or `pe` present with no `dividend_yield` is an answer; nothing
+  on file at all is not, and the yield stays unknown.
+- **`screen_inputs` holds what the user typed**, keyed `(screen, market, ticker, field)`
+  with `ticker = ''` for the market's own row. It is in `db.ADDED_TABLES`, so it is
+  created on connect for a database that predates it.
 - **`maintenance_capex` is the dial that matters.** Buffett subtracts only the capex
   needed to hold position, and no filing splits it out, so the basis is a choice:
   `total` (all capex, the default and the conservative read), `depreciation`

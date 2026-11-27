@@ -93,6 +93,22 @@ CREATE TABLE IF NOT EXISTS backups (
   n_transactions INTEGER, kind TEXT, status TEXT, detail TEXT
 );
 
+-- Figures a user typed into a screen themselves, keyed by which screen asked for
+-- them. Two things live here and they are deliberately the same shape: an override on
+-- a holding the app already knows about, and a stock that is not in the portfolio at
+-- all. `ticker` is '' for a row that belongs to the whole market rather than to one
+-- company, which is how a screen stores its benchmark.
+CREATE TABLE IF NOT EXISTS screen_inputs (
+  screen     TEXT NOT NULL,       -- 'neff'
+  market     TEXT NOT NULL,
+  ticker     TEXT NOT NULL,       -- '' = a market-level row, e.g. the benchmark
+  field      TEXT NOT NULL,
+  value      REAL,
+  text_value TEXT,
+  updated_at TEXT,
+  PRIMARY KEY (screen, market, ticker, field)
+);
+
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 """
 
@@ -103,6 +119,13 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 ADDED_COLUMNS = [
     ("fundamentals", "source", "TEXT"),
 ]
+
+# Tables added after the first release. CREATE TABLE IF NOT EXISTS in SCHEMA reaches a
+# fresh clone through init(), but connect() does not run the schema — so a table added
+# later would be missing for every code path that connects without initialising. Listing
+# it here creates it on connect, which is safe: creating an absent table cannot lose
+# data, and nothing outside this list is ever touched.
+ADDED_TABLES = ("screen_inputs",)
 
 # The valuation inputs as they were named when `source` was added. Deliberately a frozen
 # copy rather than an import of valuation.INPUT_METRICS: this statement runs once, over
@@ -142,9 +165,32 @@ def migrate(c):
         # filing facts for US holdings, Yahoo statements for Indian ones.
         if (table, col) == ("fundamentals", "source") and "positions" in have:
             c.execute(_SOURCE_BACKFILL)
+    for t in ADDED_TABLES:
+        if t in have:
+            continue
+        stmt = _create_statement(t)
+        if stmt:
+            c.execute(stmt)
+            changed.append(t)
     if changed:
         c.commit()
     return changed
+
+
+def _create_statement(table):
+    """The CREATE for one table, lifted out of SCHEMA so there is only ever one copy.
+
+    A second hand-written copy of a table definition drifts from the first, and the
+    drift shows up as a column that exists on new databases and not on old ones.
+    """
+    want = f"CREATE TABLE IF NOT EXISTS {table}"
+    for block in SCHEMA.split(";"):
+        # Comments sit above the statement they explain, so the block starts with them.
+        body = "\n".join(ln for ln in block.splitlines()
+                         if not ln.lstrip().startswith("--")).strip()
+        if body.startswith(want) and body[len(want):len(want) + 2].strip() in ("", "("):
+            return body
+    return None
 
 
 def connect():

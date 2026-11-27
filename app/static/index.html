@@ -342,6 +342,33 @@ details[open]{padding-bottom:10px}
 
 .sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
   clip:rect(0 0 0 0);white-space:nowrap;border:0}
+/* ── Neff screen ──────────────────────────────────────────────────────────────────
+   The one tab that takes input. The boxes sit in a single wrapping row with their
+   labels above them, so a form of eight short numeric fields reads as one band rather
+   than eight stacked rows, and the Recalculate button ends the band where the eye
+   already is. */
+.nfg{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin:6px 0 4px}
+.nff{display:flex;flex-direction:column;gap:3px;min-width:0}
+.nff>span{font-size:12px;color:var(--mut);white-space:nowrap}
+.nff input{width:116px}
+.nff.wide input{width:200px}
+.rule-pass{color:var(--pos);font-weight:650;letter-spacing:.02em}
+.rule-fail{color:var(--neg);font-weight:650;letter-spacing:.02em}
+.rule-na{color:var(--mut)}
+/* The step number is a gutter, not a column of data. */
+.steps td:first-child{width:26px;text-align:right;color:var(--mut);
+  font-variant-numeric:tabular-nums}
+.steps td{vertical-align:top}
+.steps td:nth-child(2){text-align:left}
+/* Cells are nowrap everywhere else, which is right for a column of figures and wrong
+   for the paragraph of explanation an expanded row opens with. */
+.det td{white-space:normal}
+.calc{font:12px/1.5 ui-monospace,"SF Mono",Menlo,monospace;color:var(--mut);
+  white-space:normal}
+/* Marks a figure as yours rather than the data's — the distinction the whole tab
+   turns on, so it travels with the number instead of living in a legend. */
+.yours{font-size:9.5px;font-weight:700;color:var(--acc);margin-left:4px;
+  vertical-align:super;cursor:help;letter-spacing:.03em}
 .best{font-weight:650}
 button.flowlink{background:none;border:0;border-bottom:1px dotted var(--acc);padding:0;
   font:inherit;color:var(--acc);cursor:pointer}
@@ -468,7 +495,7 @@ function setPref(k,v){
 const TABS=[['overview','Overview','/'],['holdings','Holdings','/holdings'],
  ['buys','Daily buys','/daily-buys'],['div','Dividends','/dividends'],
  ['analysis','Analysis','/analysis'],['fund','Fundamentals','/fundamentals'],
- ['value','Intrinsic value','/value'],
+ ['value','Intrinsic value','/value'],['neff','Neff screen','/neff'],
  ['research','Research','/research'],['sync','Sync & cost','/sync']];
 const PATH_OF=Object.fromEntries(TABS.map(([k,,p])=>[k,p]));
 let tab='overview';
@@ -644,7 +671,7 @@ function render(){
   // where the page is.
   hideTip();
   ({overview,holdings,buys,div:divs,analysis,fund,value:valuation,
-    research,sync:syncv}[tab])();
+    neff:neffScreen,research,sync:syncv}[tab])();
 }
 
 // "Data is N days old. Run a sync." used to appear whenever the newest TRANSACTION was
@@ -1569,6 +1596,344 @@ async function valuation(){
     const tb=e.target.closest('[data-vt]');
     if(tb){ valOpen = valOpen===tb.dataset.vt ? null : tb.dataset.vt; return valuation(); }
   };
+}
+
+// ── Neff screen ──────────────────────────────────────────────────────────────────
+// John Neff's low-P/E filter, and the one tab you can type into. Everything else in
+// this dashboard reports what the data says; this one also takes what you think —
+// next year's earnings, a price you are considering, the market's own multiple — and
+// shows the arithmetic. A figure you typed is marked, because the difference between
+// a filing and a forecast is the whole of the investment case.
+let NEFF=null, neffKey=pref('neffKey','trr_vs_market'), neffDir=pref('neffDir',-1),
+    neffOpen=null, neffAdd=false, neffErr='';
+
+// Which stored fields are rates. Held as fractions everywhere — typed, shown and
+// compared as percentages — and the server says which is which so the two halves
+// cannot drift apart.
+function neffRates(d){
+  return new Set(Object.entries({...(d.fields||{}),...(d.benchmark_fields||{})})
+    .filter(([,isRate])=>isRate).map(([k])=>k));
+}
+const nnum=v=>{const s=String(v??'').trim(); if(!s) return null;
+  const n=Number(s.replace(/,/g,'')); return Number.isFinite(n)?n:null;};
+// A field the screen is reading back to you: shown as a percentage if it is a rate,
+// blank if there is nothing stored. Never a 0 standing in for "not set".
+const nshow=(v,isRate)=>v==null?'':isRate?String(+(v*100).toFixed(4)):String(v);
+// The marker on a figure that came from you rather than from the data.
+const nyours=(r,f)=>r.sources&&r.sources[f]==='yours'
+  ?'<span class="yours" data-tip="You typed this figure. It overrides whatever the data says.">you</span>':'';
+
+function nfInput(scope,f,label,val,ph,wide){
+  return `<label class="nff${wide?' wide':''}"><span>${esc(label)}</span>
+    <input data-nf="${esc(scope)}" data-f="${esc(f)}" value="${esc(val??'')}"
+      ${ph?`placeholder="${esc(ph)}"`:''} inputmode="decimal" autocomplete="off"
+      spellcheck="false" aria-label="${esc(label)}"></label>`;
+}
+function nfRead(scope,rates,textFields){
+  const o={};
+  document.querySelectorAll(`[data-nf="${scope}"]`).forEach(el=>{
+    const f=el.dataset.f, raw=el.value.trim();
+    if((textFields||[]).includes(f)){ o[f]=raw||null; return; }
+    if(raw===''){ o[f]=null; return; }
+    const v=nnum(raw);
+    o[f]= v==null?null:(rates.has(f)?v/100:v);
+  });
+  return o;
+}
+async function nfSave(ticker,scope){
+  const rates=neffRates(NEFF);
+  const r=await post('/api/neff/save',{market:STATE.market,ticker:ticker||'',
+    fields:nfRead(scope,rates,NEFF.text_fields)});
+  if(r.error){ neffErr=r.error; } else { NEFF=r; neffErr=''; }
+  drawNeff();
+}
+
+// The seven figures a stock can be screened on, in the order the formula uses them.
+const NEFF_IN=[
+  ['price','Price','what the screen divides by — type one to ask what-if'],
+  ['eps','EPS (12m)','trailing, per share'],
+  ['dividend','Dividend (12m)','per share in currency, not the yield'],
+  ['eps_fy1','EPS next yr','your estimate'],
+  ['eps_fy2','EPS year after','with the one before it, this is step 4'],
+  ['growth','Growth %','a rate, if you have one instead of the two estimates'],
+  ['roe','ROE %',''],
+];
+
+const NEFF_RATE_IN=new Set(['growth','roe']);
+function neffFormFields(scope){
+  return NEFF_IN.map(([f,l,ph])=>nfInput(scope,f,l,'',ph)).join('');
+}
+// A box holds only what you typed. Whatever the screen resolved for itself sits in the
+// placeholder instead, so you can see the figure you would be replacing without the
+// form quietly turning every derived number into a permanent override the moment you
+// press Recalculate — which is what prefilling the values did.
+function neffRowFields(r){
+  const i=r.inputs, mine=f=>r.sources[f]==='yours';
+  const cur={price:i.price,eps:i.eps,dividend:i.dividend,growth:i.growth,roe:r.roe,
+             eps_fy1:i.eps_fy1,eps_fy2:i.eps_fy2};
+  return NEFF_IN.map(([f,l,ph])=>{
+    const rate=NEFF_RATE_IN.has(f), v=cur[f];
+    const typed=(f==='eps_fy1'||f==='eps_fy2')||mine(f);
+    const shown=v==null?null:rate?(+(v*100).toFixed(2))+'%':fmt(v,2);
+    return nfInput('row',f,l,typed?nshow(v,rate):'',shown||ph);
+  }).join('');
+}
+
+// Step by step, with the numbers substituted in. The worked arithmetic is the point:
+// a ratio you cannot check is a ratio you have to take on trust.
+function neffSteps(r,bm,sym){
+  const i=r.inputs, n=(v,d=2)=>v==null?'—':fmt(v,d);
+  const S=[
+    ['P/E','Price ÷ EPS',
+     i.price!=null&&i.eps?`${n(i.price)} ÷ ${n(i.eps)}`:null, r.pe, v=>fmt(v,1)],
+    ['Relative P/E','stock P/E ÷ market P/E',
+     r.pe&&bm.ready?`${fmt(r.pe,1)} ÷ ${fmt(bm.pe,2)}`:null, r.relative_pe, v=>pct(v,0)],
+    ['Dividend yield','Dividend ÷ Price',
+     i.dividend!=null&&i.price?`${n(i.dividend)} ÷ ${n(i.price)}`:null,
+     r.dividend_yield, v=>pct(v,2)],
+    ['EPS growth', r.sources.growth==='your EPS estimates'
+       ? '(year-after EPS − next-year EPS) ÷ next-year EPS'
+       : (r.sources.growth||'no growth figure could be resolved'),
+     i.eps_fy1!=null&&i.eps_fy2!=null?`(${n(i.eps_fy2)} − ${n(i.eps_fy1)}) ÷ ${n(i.eps_fy1)}`:null,
+     r.eps_growth, v=>pct(v,1)],
+    ['Total return ratio','(growth% + yield%) ÷ P/E',
+     r.eps_growth!=null&&r.dividend_yield!=null&&r.pe
+       ?`(${fmt(r.eps_growth*100,1)} + ${fmt(r.dividend_yield*100,1)}) ÷ ${fmt(r.pe,1)}`:null,
+     r.total_return_ratio, v=>fmt(v,2)],
+    ['TRR vs market','stock TRR ÷ market TRR',
+     r.total_return_ratio!=null&&bm.ready
+       ?`${fmt(r.total_return_ratio,2)} ÷ ${fmt(bm.total_return_ratio,2)}`:null,
+     r.trr_vs_market, v=>fmt(v,2)+'×'],
+  ];
+  return `<table class="sub steps"><tbody>${S.map(([l,f,calc,v,fm],ix)=>
+    `<tr><td>${ix+1}</td><td><b>${esc(l)}</b><div class="calc">${esc(f)}</div></td>
+     <td class="calc txt">${calc?esc(calc)+' =':''}</td>
+     <td class="num"><b>${v==null?'<span class="miss">—</span>':fm(v)}</b></td></tr>`
+  ).join('')}</tbody></table>`;
+}
+
+const RULEMARK=p=>p===true?'<span class="rule-pass">PASS</span>'
+  :p===false?'<span class="rule-fail">FAIL</span>':'<span class="rule-na">—</span>';
+
+function neffRules(r,fmtOf){
+  return `<table class="sub"><thead><tr><th class="txt">Neff rule</th>
+    <th class="txt">Needs</th><th class="num">This stock</th><th class="num">Result</th></tr></thead>
+   <tbody>${r.rules.map(x=>`<tr>
+     <td class="txt">${esc(x.label)}${x.core?'<span class="flag" data-tip="One of the two tests that are Neff’s method rather than hygiene around it. A stock that fails this is not a Neff stock, whatever else it clears.">‡</span>':''}</td>
+     <td class="txt mut">${esc(x.need)}</td>
+     <td class="num">${x.actual==null?'<span class="miss">—</span>':fmtOf(x.key,x.actual)}</td>
+     <td class="num"${x.unjudged?` data-tip="${esc(x.unjudged)}"`:''}>${RULEMARK(x.pass)}</td>
+    </tr>`).join('')}</tbody></table>`;
+}
+
+const NEFFFMT={pe_floor:v=>fmt(v,1),rel_pe:v=>pct(v,0),growth:v=>pct(v,1),
+  yield:v=>pct(v,2),trr:v=>fmt(v,2)+'×',roe:v=>pct(v,1)};
+const nfmtOf=(k,v)=>(NEFFFMT[k]||(x=>fmt(x,2)))(v);
+
+function neffVerdict(v){
+  if(!v.judged) return '<span class="mut">nothing could be judged yet</span>';
+  const cls=v.clean?'hi':v.core_failed.length?'lo':'mid';
+  return `<span class="pill ${cls}">${v.passed} of ${v.judged} pass</span>`
+    +(v.unjudged.length?`<span class="mut"> · ${v.unjudged.length} unjudged</span>`:'');
+}
+
+async function neffScreen(){
+  $('#main').innerHTML=skel(7);
+  const d=await get('/api/neff?market='+(STATE.market||'us'));
+  if(d.error){ $('#main').innerHTML=`<div class="card"><h2>Neff screen</h2>
+    <p class="mut">${esc(d.error)}</p></div>`; return; }
+  NEFF=d; drawNeff();
+}
+
+function drawNeff(){
+  const d=NEFF, bm=d.benchmark, th=d.thresholds, sym=MKT.symbol;
+  const npick=(r,k)=>k==='ticker'?r.ticker
+    :k==='price'?r.inputs.price :k==='eps'?r.inputs.eps
+    :k==='passed'?r.verdict.passed :r[k];
+  const rows=d.rows.slice().sort((x,y)=>{
+    const A=npick(x,neffKey), B=npick(y,neffKey);
+    if(A==null&&B==null) return 0;
+    if(A==null) return 1; if(B==null) return -1;       // blanks sink, either direction
+    return typeof A==='string'?neffDir*A.localeCompare(B):neffDir*(A-B);
+  });
+  const th_=(k,l,tip)=>sortTh('nk',k,l,neffKey,neffDir,{cls:'num',tip});
+  const clean=d.rows.filter(r=>r.verdict.clean).length;
+
+  $('#main').innerHTML=`
+  ${neffErr?`<div class="banner">${esc(neffErr)}</div>`:''}
+  <div class="card full">
+   <div class="row" style="justify-content:space-between">
+     <h2 style="margin:0">Neff screen</h2>
+     <span class="count" data-tip="A clean pass means both of the two tests that are Neff’s own method ran and cleared, not just that nothing failed.">${clean} of ${d.rows.length} clear every rule</span></div>
+   <p class="note"><b>John Neff ran Windsor from 1964 to 1995</b> and beat the market by
+    about three points a year buying companies nobody wanted. Most of his method
+    collapses into one ratio — earnings growth plus dividend yield, divided by the P/E
+    you pay for them — and he aimed at roughly twice what the market offered on it.
+    This runs that arithmetic over the figures on file. It is a filter, not a
+    recommendation: a stock that clears every row below can still be a bad business,
+    and <b>step 4 is a forecast</b>, which is not the same kind of thing as the rest.</p>
+  </div>
+
+  <div class="card" id="nbench">
+   <div class="row" style="justify-content:space-between">
+    <h2 style="margin:0">The market you are measuring against</h2>
+    ${bm.ready?`<span class="count">total return ratio
+      <b>${fmt(bm.total_return_ratio,2)}</b>${bm.source?` · ${esc(bm.source)}`:''}</span>`:''}
+   </div>
+   ${bm.ready?'':`<div class="banner">Steps 2, 5 and 6 compare a stock with the market,
+     and this dashboard does not know which market you mean or what it currently costs.
+     Fill in the index you measure against below — or set
+     <code>neff.benchmarks.${esc(d.market)}</code> in <code>config.json</code>.
+     Until then the three relative rules stay unjudged rather than guessing.</div>`}
+   <div class="nfg">
+    ${nfInput('bench','label','Index',bm.label,'the index you compare against',true)}
+    ${nfInput('bench','pe','P/E',nshow(bm.pe,false),'')}
+    ${nfInput('bench','yield','Yield %',nshow(bm.yield,true),'')}
+    ${nfInput('bench','growth','Growth %',nshow(bm.growth,true),'')}
+    ${nfInput('bench','asof','As of',bm.asof,'YYYY-MM-DD')}
+    <button type="button" class="act" data-nsave="">Save benchmark</button>
+   </div>
+   <p class="note">Saved here, in the database, and it wins over
+    <code>config.json</code> — an index multiple moves every week, and a figure you can
+    only change by editing a file and restarting is a figure that goes quietly stale.
+    Nothing is shipped as a default: the right comparison for one portfolio is the
+    wrong one for another, and a number baked into this repo would be wrong for most
+    people on the day it was written.</p>
+  </div>
+
+  <div class="card full">
+   <div class="wrap"><table id="ntab"><thead><tr>
+     ${sortTh('nk','ticker','Holding',neffKey,neffDir,{cls:''})}
+     ${th_('price','Price')}
+     ${th_('eps','EPS')}
+     ${th_('pe','P/E','Price divided by trailing EPS — step 1')}
+     ${th_('relative_pe','Rel P/E','The stock’s P/E as a percentage of the market’s — step 2')}
+     ${th_('dividend_yield','Yield')}
+     ${th_('eps_growth','Growth')}
+     ${th_('total_return_ratio','TRR','(growth% + yield%) ÷ P/E — Neff’s own measure')}
+     ${th_('trr_vs_market','vs mkt')}
+     ${th_('passed','Rules')}
+   </tr></thead><tbody>
+   ${rows.length?rows.map(r=>{
+     const open=neffOpen===r.ticker, i=r.inputs, v=r.verdict;
+     const cell=(val,f,fmr)=>`<td class="num">${val==null?'<span class="miss">—</span>':fmr(val)}</td>`;
+     return `<tr class="vrow${open?' on':''}">
+      <td><button type="button" class="link" data-nt="${esc(r.ticker)}"
+        aria-expanded="${open}">${esc(r.ticker)}</button>
+        ${r.held?'':'<span class="src" data-tip="Not in your portfolio — you added it to the screen.">watch</span>'}
+        ${r.caveats.length?`<span class="flag" data-tip="${esc(r.caveats.join(' · '))}">†</span>`:''}
+        ${r.name?`<div class="cname">${esc(r.name)}</div>`:''}</td>
+      <td class="num">${i.price==null?'<span class="miss">—</span>':usd(i.price,2)}${nyours(r,'price')}</td>
+      <td class="num">${i.eps==null?'<span class="miss">—</span>':usd(i.eps,2)}${nyours(r,'eps')}</td>
+      ${cell(r.pe,'pe',v2=>fmt(v2,1))}
+      ${cell(r.relative_pe,'relative_pe',v2=>pct(v2,0))}
+      ${cell(r.dividend_yield,'dividend_yield',v2=>pct(v2,2))}
+      <td class="num">${r.eps_growth==null?'<span class="miss">—</span>':pct(r.eps_growth,1)}${nyours(r,'growth')}</td>
+      ${cell(r.total_return_ratio,'total_return_ratio',v2=>fmt(v2,2))}
+      ${cell(r.trr_vs_market,'trr_vs_market',v2=>fmt(v2,2)+'×')}
+      <td class="num">${v.judged?`<span class="${v.clean?'pos':v.core_failed.length?'neg':'mut'}">${v.passed}/${v.judged}</span>`:'<span class="miss">—</span>'}</td>
+     </tr>`+(open?`<tr class="det"><td colspan="10"><div class="detwrap">
+       <div class="row" style="justify-content:space-between;align-items:baseline">
+        <b>${esc(r.name||r.ticker)}</b>${neffVerdict(v)}</div>
+       ${neffSteps(r,bm,sym)}
+       ${neffRules(r,nfmtOf)}
+       ${r.caveats.length?`<p class="note">${r.caveats.map(x=>'† '+esc(x)).join('<br>')}</p>`:''}
+       <p class="note">Where each figure came from —
+        ${Object.entries(r.sources).filter(([,s])=>s)
+          .map(([f,s])=>`<b>${esc(f)}</b> ${esc(s)}`).join(' · ')||'nothing on file'}.</p>
+       <div class="nfg">${neffRowFields(r)}
+        <button type="button" class="act" data-nsave="${esc(r.ticker)}">Recalculate</button>
+        <button type="button" class="act ghost" data-nclear="${esc(r.ticker)}">Clear what I typed</button>
+       </div>
+       <p class="note">A box shows only what you typed; the grey figure behind it is
+        what the screen worked out for itself. Anything you type wins over the data and
+        is remembered — emptying the box puts that figure back to whatever is on file.</p>
+      </div></td></tr>`:'');
+   }).join(''):`<tr><td colspan="10" class="empty">Nothing to screen in this market yet.
+     <b>Add a stock below</b> — you do not have to own it.</td></tr>`}
+   </tbody></table></div>
+   <p class="note">† something about the row needs saying — hover it. ‡ one of the two
+    tests that are Neff's method rather than hygiene around it. A dash is a figure that
+    is not on file, or a rule with no benchmark to judge it against; neither is a fail,
+    and the Rules column counts only what could actually be judged.</p>
+  </div>
+
+  <div class="card" id="nadd">
+   <div class="row" style="justify-content:space-between">
+    <h2 style="margin:0">Screen a stock</h2>
+    <button type="button" class="act ghost" id="ntoggle">${neffAdd?'Close':'Add a stock'}</button>
+   </div>
+   ${neffAdd?`<p class="note">Any symbol, held or not. Whatever you leave blank is
+     filled from the figures on file if this dashboard has them, and left out of the
+     arithmetic if it does not — nothing is invented to fill a gap.</p>
+    <div class="nfg">
+     ${nfInput('add','ticker','Symbol','','e.g. the ticker')}
+     ${neffFormFields('add')}
+     <button type="button" class="act" id="naddgo">Screen it</button>
+    </div>`:''}
+  </div>
+
+  <div class="card"><h2>What each rule asks</h2>
+   <table><tbody>${d.rules.map(x=>`<tr>
+     <td class="txt" style="width:230px"><b>${esc(x.label)}</b>${x.core?' ‡':''}
+       <div class="mut">${esc(x.need)}</div></td>
+     <td class="mut txt">${esc(x.why)}</td></tr>`).join('')}</tbody></table>
+   <p class="note"><b>And two Neff looked for that no formula tests:</b></p>
+   <ul class="note" style="margin-top:4px">${d.untestable.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>
+   <p class="note">The thresholds are Neff's own where he gave one, and yours to change
+    under <code>neff</code> in <code>config.json</code> — currently
+    P/E floor <b>${fmt(th.pe_floor,0)}</b>,
+    relative P/E <b>${pct(th.rel_pe_low,0)}–${pct(th.rel_pe_high,0)}</b>,
+    growth above <b>${pct(th.min_growth,0)}</b>,
+    total return at <b>${fmt(th.trr_multiple,0)}×</b> the market's,
+    ROE ${th.min_roe==null?'<b>off</b>':`above <b>${pct(th.min_roe,0)}</b>`}.
+    Growth above <b>${pct(th.max_growth,0)}</b> is flagged rather than failed: Neff
+    distrusted it, but distrust is not a rule.</p>
+  </div>
+
+  ${d.not_applicable.length?`<div class="card"><h2>Not applicable</h2>
+   <p class="mut">${d.not_applicable.map(r=>esc(r.ticker)).join(', ')} — a fund,
+    commodity or crypto holding has no earnings growth of its own, so the ratio at the
+    centre of this screen says nothing about it.</p></div>`:''}`;
+
+  $('#ntab').onclick=e=>{
+    const sb=e.target.closest('button.sort');
+    if(sb){ const k=sb.dataset.nk;
+      if(k===neffKey) neffDir=-neffDir; else { neffKey=k; neffDir=k==='ticker'?1:-1; }
+      setPref('neffKey',neffKey); setPref('neffDir',neffDir); return drawNeff(); }
+    const tb=e.target.closest('[data-nt]');
+    if(tb){ neffOpen = neffOpen===tb.dataset.nt ? null : tb.dataset.nt; return drawNeff(); }
+    const sv=e.target.closest('[data-nsave]');
+    if(sv) return nfSave(sv.dataset.nsave,'row');
+    const cl=e.target.closest('[data-nclear]');
+    if(cl) return nfClear(cl.dataset.nclear);
+  };
+  $('#nbench').onclick=e=>{ if(e.target.closest('[data-nsave]')) nfSave('','bench'); };
+  $('#ntoggle').onclick=()=>{ neffAdd=!neffAdd; drawNeff(); };
+  if($('#naddgo')) $('#naddgo').onclick=nfAdd;
+}
+
+// Removing a stock you added and clearing the overrides on one you hold are the same
+// stored row, so they are the same call. What differs is what is left behind: a
+// holding goes back to the figures on file, a watchlist entry has nothing to go back
+// to and leaves the screen.
+async function nfClear(ticker){
+  const r=await post('/api/neff/remove',{market:STATE.market,ticker});
+  if(r.error){ neffErr=r.error; } else { NEFF=r; neffErr=''; neffOpen=null; }
+  drawNeff();
+}
+
+async function nfAdd(){
+  const el=document.querySelector('[data-nf="add"][data-f="ticker"]');
+  const t=(el?.value||'').trim().toUpperCase();
+  if(!t){ neffErr='Give the stock a symbol — it is the only field this needs.';
+    return drawNeff(); }
+  const rates=neffRates(NEFF);
+  const f=nfRead('add',rates,NEFF.text_fields); delete f.ticker;
+  const r=await post('/api/neff/save',{market:STATE.market,ticker:t,fields:f});
+  if(r.error){ neffErr=r.error; }
+  else { NEFF=r; neffErr=''; neffAdd=false; neffOpen=t; }
+  drawNeff();
 }
 
 async function fund(){
