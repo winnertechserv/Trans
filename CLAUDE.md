@@ -147,6 +147,15 @@ regenerates them on every start; if you need them sooner, run `python3 app/sync.
   children as free puts the whole cost on the parent. Do NOT extend this to SGBs, bonds
   or merger remnants: those were bought with real money that simply is not in the equity
   tradebook.
+- **Freshness is three questions, not one.** `analytics.health()` reports
+  `fetch_days_stale` (when holdings and prices were last pulled — the only one a sync
+  can change), `days_stale` (how long since the newest trade, which is portfolio
+  activity, not data staleness) and `history_needs_file` (brokers whose trade history
+  no sync can backfill). The "run a sync" banner fires on the first only. A market
+  nobody has traded in for three weeks is in a normal state, and telling its owner to
+  sync sends them somewhere that cannot help: Kite serves the current day's orders
+  only, and Paytm has no API, so for those two the history moves when a file lands in
+  `sync/inbox` and not before. `markets.HISTORY_SOURCE` holds which broker is which.
 - **India spans two brokers.** `markets.brokers_of()` returns them; reads use
   `broker IN (...)`. `broker_of()` is still the primary, for sync prompts.
 - **Zerodha mutual funds need `get_mf_holdings`.** They sit outside the demat, so

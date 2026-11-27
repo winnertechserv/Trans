@@ -18,6 +18,28 @@ MARKETS = {
            "benchmark": "^NSEI", "suffix": ".NS"},
 }
 DEFAULT = "us"
+
+# Where each broker's TRADE HISTORY comes from, which is not the same question as where
+# its holdings come from. Holdings and prices are a live read on every broker here; the
+# order history is not. Kite's API serves the current day's orders and nothing earlier,
+# and Paytm has no API at all, so for those two the history only moves when a file is
+# dropped into sync/inbox. Without this distinction the dashboard tells a user to "run a
+# sync" to close a gap that no sync can close.
+HISTORY_SOURCE = {
+    "robinhood": {"live": True, "label": "Robinhood",
+                  "how": "fetched from the broker on every sync"},
+    "zerodha":   {"live": False, "label": "Zerodha",
+                  "how": "needs a tradebook CSV from Zerodha Console in sync/inbox; "
+                         "Kite's API serves the current day's orders only"},
+    "paytm":     {"live": False, "label": "Paytm Money",
+                  "how": "needs the financial-year statement PDF in sync/inbox; "
+                         "Paytm Money has no API"},
+}
+
+
+def history_source(broker):
+    return HISTORY_SOURCE.get(
+        broker, {"live": True, "label": broker, "how": "fetched on every sync"})
 BROKER_TO_MARKET = {b: k for k, m in MARKETS.items()
                     for b in (m.get("brokers") or [m["broker"]])}
 

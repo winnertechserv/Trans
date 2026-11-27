@@ -314,3 +314,74 @@ class ShortAndLongTerm(unittest.TestCase):
             self.assertIn("A", d["realized_skipped"])
             self.assertAlmostEqual(sum(x["realized"] for x in d["series"]), 0.0)
             self.assertGreater(sum(x["sold"] for x in d["series"]), 0)   # still in Sold
+
+
+class Freshness(unittest.TestCase):
+    """Three ages that used to be reported as one.
+
+    "Data is 21 days old. Run a sync." was computed from the newest TRANSACTION date, so
+    a market nobody had traded in for three weeks was reported as a stale database —
+    while its holdings and prices had been fetched that morning. Worse, the suggested
+    fix could not change the number: Indian trade history comes from a Console export,
+    and Kite's API serves the current day's orders only. The whole point of what follows
+    is that the three questions stay separate.
+    """
+
+    def test_a_quiet_market_is_not_a_stale_one(self):
+        with TempDB() as db:
+            db.buy("A", ago(40), 10, 100.0, broker="zerodha", currency="INR")
+            db.position("A", 10, 150.0, broker="zerodha", currency="INR")  # asof today
+            import analytics as A
+            h = A.health(db.conn, "in")
+            self.assertEqual(h["days_stale"], 40)        # you have not traded in 40 days
+            self.assertEqual(h["fetch_days_stale"], 0)   # the data is from today
+
+    def test_data_that_really_was_not_fetched_still_reports_stale(self):
+        with TempDB() as db:
+            db.buy("A", ago(40), 10, 100.0, broker="zerodha", currency="INR")
+            db.position("A", 10, 150.0, broker="zerodha", currency="INR",
+                        asof=ago(9))
+            import analytics as A
+            self.assertEqual(A.health(db.conn, "in")["fetch_days_stale"], 9)
+
+    def test_a_broker_a_sync_cannot_backfill_is_named(self):
+        # Zerodha's history only moves when a tradebook CSV is dropped in, so a gap
+        # there has to be reported differently from one a sync would close.
+        with TempDB() as db:
+            db.buy("A", ago(21), 10, 100.0, broker="zerodha", currency="INR")
+            db.position("A", 10, 150.0, broker="zerodha", currency="INR")
+            import analytics as A
+            need = A.health(db.conn, "in")["history_needs_file"]
+            self.assertEqual([b["broker"] for b in need], ["zerodha"])
+            self.assertIn("Console", need[0]["how"])
+
+    def test_a_live_broker_is_never_asked_for_a_file(self):
+        # Robinhood's orders come back on every sync, so an old trade date there means
+        # a quiet month, never a missing export.
+        with TempDB() as db:
+            db.buy("A", ago(60), 10, 100.0)
+            db.position("A", 10, 150.0)
+            import analytics as A
+            h = A.health(db.conn, "us")
+            self.assertEqual(h["history_needs_file"], [])
+            self.assertTrue(h["history"][0]["live"])
+
+    def test_history_is_reported_per_broker_not_per_market(self):
+        # India spans two brokers with two different export routes and two different
+        # ages; collapsing them to the market maximum loses which one to act on.
+        with TempDB() as db:
+            db.buy("A", ago(21), 10, 100.0, broker="zerodha", currency="INR")
+            db.buy("F", ago(41), 10, 100.0, broker="paytm", currency="INR", asset="mf")
+            db.position("A", 10, 150.0, broker="zerodha", currency="INR")
+            import analytics as A
+            got = {b["broker"]: b["days"] for b in A.health(db.conn, "in")["history"]}
+            self.assertEqual(got, {"zerodha": 21, "paytm": 41})
+
+    def test_a_market_with_no_trades_at_all_does_not_crash(self):
+        with TempDB() as db:
+            db.position("A", 10, 150.0, broker="zerodha", currency="INR")
+            import analytics as A
+            h = A.health(db.conn, "in")
+            self.assertIsNone(h["last_transaction_date"])
+            self.assertIsNone(h["days_stale"])
+            self.assertEqual(h["history_needs_file"], [])

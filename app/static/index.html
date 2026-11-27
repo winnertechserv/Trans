@@ -265,6 +265,15 @@ button.act.ghost:hover{background:var(--chip)}
 .banner::before{content:"";position:absolute;left:14px;top:13px;width:16px;height:16px;background:var(--warn);
   -webkit-mask:var(--warn-icon) center/contain no-repeat;mask:var(--warn-icon) center/contain no-repeat}
 :root{--warn-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.5 15 14H1z' fill='none' stroke='%23000' stroke-width='1.5' stroke-linejoin='round'/%3E%3Cpath d='M8 6v3.5M8 11.6v.4' stroke='%23000' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E")}
+/* Not everything worth saying is a warning. A market you have not traded in for three
+   weeks is in a normal state, and dressing it in the same amber triangle as a failed
+   sync teaches the eye to ignore both. */
+.banner.info{background:var(--chip);border-color:var(--line);color:var(--mut)}
+.banner ul.tight{margin:6px 0 4px;padding-left:18px}
+.banner ul.tight li{margin:2px 0}
+.banner.info::before{background:var(--mut);-webkit-mask:var(--info-icon) center/contain no-repeat;
+  mask:var(--info-icon) center/contain no-repeat}
+:root{--info-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6.6' fill='none' stroke='%23000' stroke-width='1.4'/%3E%3Cpath d='M8 7.2v4' stroke='%23000' stroke-width='1.5' stroke-linecap='round'/%3E%3Ccircle cx='8' cy='4.8' r='.85' fill='%23000'/%3E%3C/svg%3E")}
 .tr-sell td{background:color-mix(in srgb,var(--warn) 7%,transparent)}
 .tr-lot td{font-size:12px;padding-top:2px;padding-bottom:2px}
 pre{background:var(--chip);padding:12px 14px;border-radius:8px;overflow-x:auto;
@@ -575,19 +584,26 @@ async function loadMarket(){
      +`still held. Counted that way rather than by every flow landing in the window, `
      +`because a sale whose purchase predates it would bring proceeds with none of the `
      +`cost and read as a spectacular year.`],
-    // Two different ages, and conflating them hid a month-old fund NAV behind a
-    // one-day-old trade. Transactions lead; prices are named underneath when they lag.
-    ['fresh','Data through',
-     (h.last_transaction_date
-        ? h.last_transaction_date+(h.days_stale>1?` (${h.days_stale}d old)`:'')
-        : 'holdings only')
-     + (h.price_days_stale>1 ? `<span class="pxage">prices ${h.price_days_stale}d old</span>` : ''),
-     (h.prices||[]).length
-        ? 'Marks were last refreshed: '
-          + h.prices.map(p=>`${p.asset} ${p.days}d ago`).join(', ')
-          + '. Transactions and prices age separately — a recent trade does not mean '
-          + 'current prices.'
-        : null]
+    // Three different ages, and they were being collapsed into one. "Data through"
+    // showed the newest TRANSACTION date, so a market nobody had traded in for three
+    // weeks was labelled 21 days old while its holdings and prices had been fetched
+    // that morning. The label now says what the date actually is, and the age shown
+    // beside it is the age of the data — the only one a sync can change.
+    ['fresh','Trades through',
+     (h.last_transaction_date || 'holdings only')
+     + (h.fetch_days_stale>1 ? ` <span class="pxage">data ${h.fetch_days_stale}d old</span>` : '')
+     + (h.price_days_stale>1 ? ` <span class="pxage">prices ${h.price_days_stale}d old</span>` : ''),
+     'The date of the newest trade on file'
+     + (h.days_stale>1 ? `, ${h.days_stale} days ago` : '')
+     + (h.fetched_asof ? `. Holdings and prices were last fetched ${h.fetched_asof}` : '')
+     + '. These age separately, and an old trade date is not a stale database — it can '
+     + 'simply mean you have not traded.'
+     + ((h.history_needs_file||[]).length
+        ? ' ' + h.history_needs_file.map(b=>`${b.label||b.broker} history ${b.how}`).join('; ') + '.'
+        : '')
+     + ((h.prices||[]).length
+        ? ' Marks were last refreshed: ' + h.prices.map(p=>`${p.asset} ${p.days}d ago`).join(', ') + '.'
+        : '')]
   ].map(([k,...r])=>[k,r]));
   // Read as one sentence, left to right: what it is worth now and what that is up on
   // paper; the capital that went in, came back out, and is still in; what was banked;
@@ -629,6 +645,29 @@ function render(){
     research,sync:syncv}[tab])();
 }
 
+// Three different things used to come out as one sentence: "Data is N days old. Run a
+// sync." N was the age of the newest TRANSACTION, which is not a measure of how fresh
+// the data is — it is a measure of how recently you traded. A market left alone for
+// three weeks was reported as a stale database, and the suggested fix could not change
+// the number: the Indian trade history comes from a Console export, and Kite's API
+// serves the current day's orders only, so a sync reaches nothing older. Now each
+// question is asked separately, and only the one a sync can answer asks for a sync.
+function staleBanner(h){
+  if(h.fetch_days_stale>2)
+    return `<div class="banner">Holdings and prices were last fetched
+      <b>${h.fetch_days_stale} days ago</b>${h.fetched_asof?` (${esc(h.fetched_asof)})`:''}.
+      Run a sync from the <b>Sync &amp; cost</b> tab.</div>`;
+  const need=h.history_needs_file||[];
+  if(need.length)
+    return `<div class="banner info"><b>Holdings and prices are current${
+      h.fetched_asof?`, fetched ${esc(h.fetched_asof)}`:''}.</b>
+      Trade history runs behind them, and no sync can close the gap:
+      <ul class="tight">${need.map(b=>`<li>${esc(b.label||b.broker)} to
+        <b>${esc(b.last_date)}</b> (${b.days}d) — ${esc(b.how)}</li>`).join('')}</ul>
+      If you have not traded since, nothing is missing.</div>`;
+  return '';
+}
+
 function overview(){
   const {overall:o,results:r,health:h}=STATE.ov;
   const open=r.filter(x=>x.market_value>0).sort((a,b)=>b.market_value-a.market_value);
@@ -637,8 +676,7 @@ function overview(){
     <b>bootstrap</b> to pull your full history, or restore a backup with
     <code>./run.sh --restore</code>.</p></div>`; return; }
   $('#main').innerHTML=`
-  ${h.days_stale>2?`<div class="banner">Data is ${h.days_stale} days old. Run a sync from the
-    <b>Sync &amp; cost</b> tab.</div>`:''}
+  ${staleBanner(h)}
   ${h.price_days_stale>7?`<div class="banner">
     <b>Prices are ${h.price_days_stale} days old.</b>
     ${(h.prices||[]).filter(p=>p.days>7).map(p=>`${p.n} ${p.asset} position${p.n>1?'s':''}
