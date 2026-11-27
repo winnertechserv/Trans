@@ -17,6 +17,13 @@ last 4 when displaying). Offer to write the default one into `config.json` under
 `broker.account_number` and `broker.crypto_account_number`. This is usually the first
 thing a new user needs.
 
+**"import a csv" / "my broker isn't supported"** — `python3 app/import_csv.py <file>
+--broker <name>`. Works for any broker, registered or not; the broker name is the
+user's to pick. Always `--dry-run` first and read back the column mapping it prints —
+it is a guess. It refuses rather than guesses on two things (day/month vs month/day
+dates, and comma-vs-period decimals) and both refusals name the flag that settles it.
+Anything that can write JSON can skip the importer entirely: see `docs/IMPORTING.md`.
+
 **"classify tickers"** — run `python3 app/classify_cli.py` to list unmapped holdings and
 the valid sector keys, decide the right sector for each (P/B leads for banks, P/FFO for
 REITs, distribution yield for MLPs, P/NAV for BDCs, and so on), and write them into
@@ -95,6 +102,14 @@ regenerates them on every start; if you need them sooner, run `python3 app/sync.
 
 ## Rules
 
+- **This repo is cloned and used by people whose brokers are not the ones it ships
+  integrations for.** Nothing may hardcode a particular broker, market or holding in
+  code or, worse, in text shown on screen. A dashboard banner once read "Zerodha needs
+  a tradebook CSV from Console" — true for one user, noise for everyone else. Broker
+  facts belong in `app/brokers.py`, which `config.json` extends, so adding a broker is
+  data rather than a code change. Explanatory copy describes *what the data does or
+  does not contain*, never which company it came from. The test: what would a fresh
+  clone with a different broker see?
 - Ingest is idempotent (deduped on broker `order_id`) — overlapping fetches are safe.
   Never dedupe by hand; re-running is always the correct fix.
 - Never call the Anthropic API for a sync, a backup, or a restore. All of it is free at
@@ -156,6 +171,14 @@ regenerates them on every start; if you need them sooner, run `python3 app/sync.
   sync sends them somewhere that cannot help: Kite serves the current day's orders
   only, and Paytm has no API, so for those two the history moves when a file lands in
   `sync/inbox` and not before. `markets.HISTORY_SOURCE` holds which broker is which.
+- **The generic way in is `kind: "transactions"`**, which is shaped like the table
+  rather than like one provider's API response, and must carry `broker` on the
+  envelope. `kind: "positions"` must too — it deletes that broker's whole snapshot
+  first, so one that cannot say whose it is wipes someone else's holdings. Every other
+  handler in `ingest.py` is provider-shaped and exists only because an integration
+  needed it; new sources should use the generic kinds.
+- **Currency comes from the broker's market via the registry**, never from the broker's
+  name. `ingest.currency_of()` is the one place that decides it.
 - **India spans two brokers.** `markets.brokers_of()` returns them; reads use
   `broker IN (...)`. `broker_of()` is still the primary, for sync prompts.
 - **Zerodha mutual funds need `get_mf_holdings`.** They sit outside the demat, so

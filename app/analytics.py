@@ -759,21 +759,25 @@ def costs(c):
 def _history_per_broker(c, br):
     """Per broker: the newest trade on file, how old it is, and whether a sync can help.
 
-    The distinction this exists to draw: a gap in Robinhood's history means the sync has
-    not run, because its orders are fetched live. A gap in Zerodha's means either that
-    nothing was traded or that no tradebook has been exported since — and no amount of
-    syncing will tell you which, because Kite's API serves the current day only. Telling
-    someone to run a sync for the second case sends them to a dead end.
+    The distinction this exists to draw: where a broker's orders are fetched live, a gap
+    in its history means the sync has not run. Where history arrives as an export, a gap
+    means either that nothing was traded or that nothing has been exported since — and
+    no amount of syncing will tell you which. Telling someone to run a sync for the
+    second case sends them to a dead end.
+
+    Which broker is which comes from the registry, so this says nothing about any
+    particular broker and a user's own registered one is described on the same terms.
     """
+    import brokers as B
     today = dt.date.today()
     out = []
     for b in br:
         d = c.execute("SELECT MAX(date) d FROM transactions WHERE broker=?",
                       (b,)).fetchone()["d"]
-        src = M.history_source(b)
-        out.append({"broker": b, "label": src.get("label", b), "last_date": d,
+        rec = B.get(b)
+        out.append({"broker": b, "label": rec["label"], "last_date": d,
                     "days": (today - dt.date.fromisoformat(d)).days if d else None,
-                    "live": src["live"], "how": src["how"]})
+                    "live": rec.get("history") == B.LIVE, "how": rec.get("how")})
     return sorted(out, key=lambda x: (x["days"] is None, -(x["days"] or 0)))
 
 

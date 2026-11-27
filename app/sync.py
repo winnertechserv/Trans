@@ -21,9 +21,12 @@ INBOX = os.path.join(ROOT, "sync", "inbox")
 def ACCOUNT(): return CFG.account_number()
 
 ENVELOPE_DOC = """Envelope format written to sync/inbox/<name>.json:
-  {"kind": "<orders_equity|orders_crypto|positions|fundamentals|quotes>",
+  {"kind": "<orders_equity|orders_crypto|positions|transactions|fundamentals|quotes>",
    "fetched_at": "<ISO8601>",
+   "broker": "<key>",        # required for positions and transactions
    "data": [ ...raw MCP records, or {ticker,metric,value} for fundamentals... ]}
+`transactions` is the broker-neutral kind — [{date,ticker,type,quantity,price}] — and
+is what app/import_csv.py produces for a broker with no integration.
 Records are deduped on order_id, so overlapping fetches are safe."""
 
 def cursor(c, market=None):
@@ -72,7 +75,10 @@ def daily_prompt(c, market=None):
 Write each result to {INBOX}/ as its own file using this envelope:
 {{"kind":"orders_equity"|"orders_crypto"|"positions"|"quotes","fetched_at":"<ISO>","data":[...]}}
  - orders_*: the raw order objects exactly as returned.
- - positions: [{{"ticker","quantity","price"}}] with price from the quote (mark for crypto).
+ - positions: [{{"ticker","quantity","price"}}] with price from the quote (mark for
+   crypto). This envelope MUST also carry "broker":"{MK.broker_of(market or MK.DEFAULT)}" at the top level — it
+   replaces that broker's whole snapshot, and one that cannot say whose it is would
+   wipe another broker's holdings.
  - quotes:    [{{"ticker","price","prev_close"}}].
 
 Then run: python3 {ROOT}/app/ingest.py inbox
@@ -342,7 +348,8 @@ def bootstrap_prompt(c, market=None):
 Write each result into {INBOX}/ as its own envelope file:
 {{"kind":"orders_equity"|"orders_crypto"|"positions"|"quotes","fetched_at":"<ISO>","data":[...]}}
  - orders_*: raw order objects exactly as returned.
- - positions: [{{"ticker","quantity","price"}}] (price = current mark).
+ - positions: [{{"ticker","quantity","price"}}] (price = current mark), plus
+   "broker":"{MK.broker_of(market or MK.DEFAULT)}" at the top level of that envelope.
  - quotes:    [{{"ticker","price","prev_close"}}].
 
 Then run: python3 {ROOT}/app/ingest.py inbox

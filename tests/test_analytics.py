@@ -345,15 +345,17 @@ class Freshness(unittest.TestCase):
             self.assertEqual(A.health(db.conn, "in")["fetch_days_stale"], 9)
 
     def test_a_broker_a_sync_cannot_backfill_is_named(self):
-        # Zerodha's history only moves when a tradebook CSV is dropped in, so a gap
-        # there has to be reported differently from one a sync would close.
+        # A broker whose history arrives as an export has to be reported differently
+        # from one a sync would close. Asserted against the registry rather than
+        # against the wording, so the copy can change without breaking the contract.
         with TempDB() as db:
             db.buy("A", ago(21), 10, 100.0, broker="zerodha", currency="INR")
             db.position("A", 10, 150.0, broker="zerodha", currency="INR")
-            import analytics as A
+            import analytics as A, brokers as B
             need = A.health(db.conn, "in")["history_needs_file"]
             self.assertEqual([b["broker"] for b in need], ["zerodha"])
-            self.assertIn("Console", need[0]["how"])
+            self.assertFalse(B.is_live("zerodha"))
+            self.assertTrue(need[0]["how"])
 
     def test_a_live_broker_is_never_asked_for_a_file(self):
         # Robinhood's orders come back on every sync, so an old trade date there means

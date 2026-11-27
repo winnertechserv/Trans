@@ -552,8 +552,9 @@ async function loadMarket(){
   const K=Object.fromEntries([
     ['value','Current value',usd(o.market_value),'Shares held now × the latest price'],
     ['cost','Currently invested',usd(o.cost_basis),
-     'What the shares you still hold actually cost. Zerodha reports a split-adjusted '
-     +'average; for Robinhood it is weighted-average cost off the order history.'],
+     'What the shares you still hold actually cost. Where a broker reports its own '
+     +'average cost that figure is used, because it is split-adjusted; otherwise it is '
+     +'weighted-average cost derived from the order history.'],
     ['unreal','Unrealized gain',gain(o.unrealized),'Current value less what those shares cost — on paper, not banked'],
     ['invested','Total invested',usd(o.invested),'Every unit of currency ever spent buying. Not reduced by sales.'],
     ['sold','Total sold',usd(o.proceeds),'Lifetime cash out of sales'],
@@ -564,8 +565,9 @@ async function loadMarket(){
      `Money actually banked: ${usd(o.realized)} profit on shares sold plus ${usd(o.dividends)} `
      +`in dividends. Excludes the ${usd(o.unrealized)} of unrealized gain on what you still hold.`],
     ['divs','Dividends',usd(o.dividends,2),
-     'US: reconstructed from DRIP reinvestment orders, so cash dividends are invisible. '
-     +'India: 0 because the Zerodha tradebook carries no dividend rows.'],
+     'Only what the imported data records. Where dividends are reconstructed from '
+     +'reinvestment orders, any taken as cash are invisible; where the import carries '
+     +'no dividend rows at all, this reads 0 rather than unknown.'],
     // Four slices of the same flows. Each is a real XIRR over its own subset, never an
     // average of the others — which is why they do not add up to the net figure and are
     // not meant to.
@@ -645,27 +647,22 @@ function render(){
     research,sync:syncv}[tab])();
 }
 
-// Three different things used to come out as one sentence: "Data is N days old. Run a
-// sync." N was the age of the newest TRANSACTION, which is not a measure of how fresh
-// the data is — it is a measure of how recently you traded. A market left alone for
-// three weeks was reported as a stale database, and the suggested fix could not change
-// the number: the Indian trade history comes from a Console export, and Kite's API
-// serves the current day's orders only, so a sync reaches nothing older. Now each
-// question is asked separately, and only the one a sync can answer asks for a sync.
+// "Data is N days old. Run a sync." used to appear whenever the newest TRANSACTION was
+// old — which is not a measure of how fresh the data is, but of how recently you
+// traded. A portfolio left alone for three weeks was reported as a stale database.
+//
+// The banner that replaced it was worse in a different way: it named particular
+// brokers and told the reader which export to go and fetch. True for one user, noise
+// for everyone else who clones this. A dashboard should not lecture about brokers.
+//
+// So: the only banner left is the one a sync can actually act on. How long since you
+// traded, and which brokers need an export, are facts about the data — they live in
+// the freshness tooltip and on the Sync tab, where someone has gone looking.
 function staleBanner(h){
-  if(h.fetch_days_stale>2)
-    return `<div class="banner">Holdings and prices were last fetched
-      <b>${h.fetch_days_stale} days ago</b>${h.fetched_asof?` (${esc(h.fetched_asof)})`:''}.
-      Run a sync from the <b>Sync &amp; cost</b> tab.</div>`;
-  const need=h.history_needs_file||[];
-  if(need.length)
-    return `<div class="banner info"><b>Holdings and prices are current${
-      h.fetched_asof?`, fetched ${esc(h.fetched_asof)}`:''}.</b>
-      Trade history runs behind them, and no sync can close the gap:
-      <ul class="tight">${need.map(b=>`<li>${esc(b.label||b.broker)} to
-        <b>${esc(b.last_date)}</b> (${b.days}d) — ${esc(b.how)}</li>`).join('')}</ul>
-      If you have not traded since, nothing is missing.</div>`;
-  return '';
+  if(!(h.fetch_days_stale>2)) return '';
+  return `<div class="banner">Holdings and prices were last fetched
+    <b>${h.fetch_days_stale} days ago</b>${h.fetched_asof?` (${esc(h.fetched_asof)})`:''}.
+    Run a sync from the <b>Sync &amp; cost</b> tab.</div>`;
 }
 
 function overview(){
@@ -681,16 +678,16 @@ function overview(){
     <b>Prices are ${h.price_days_stale} days old.</b>
     ${(h.prices||[]).filter(p=>p.days>7).map(p=>`${p.n} ${p.asset} position${p.n>1?'s':''}
       last marked ${p.oldest}`).join('; ')}. Values and unrealized gain are computed from
-    those marks. Run a sync, and for mutual funds
-    <code>python3 app/navs.py</code> refreshes NAVs from AMFI.
+    those marks. Run a sync; <code>python3 app/navs.py</code> refreshes fund NAVs
+    where a public source covers them.
     </div>`:''}
   ${(o.unreconciled||[]).length?`<div class="banner">
     <b>${o.unreconciled.length} fund${o.unreconciled.length>1?'s hold':' holds'} more units than the
     imported order history accounts for</b> —
     ${o.unreconciled.map(t=>{const x=r.find(y=>y.ticker===t)||{};
       return `${(x.name||t)} is short ${x.short_units} units`;}).join('; ')}.
-    Purchase rows are missing, most likely a financial year absent from the Console
-    export. Realized gain/loss is overstated by the value of those missing purchases
+    Purchase rows are missing — most often a period absent from the imported history.
+    Realized gain/loss is overstated by the value of those missing purchases
     until the gap is filled, because profit is derived as sold − (invested − still held).
     </div>`:''}
   <div class="grid wide">
@@ -730,9 +727,9 @@ function allocRows(open){
              ||(p.sector_label||'').toUpperCase().includes(q)))
     .sort(cmpBy(allocKey,allocDir));
 }
-// A stock's ticker is how you think of it; a fund's is an ISIN or, on Paytm, a folio and
-// a hash — meaningless to read and long enough to force the table sideways. So funds lead
-// with their name and carry the key only as a tooltip.
+// A stock's ticker is how you think of it; a fund's is an ISIN or, where an import had
+// no identifier to use, a synthetic key — meaningless to read and long enough to force
+// the table sideways. So funds lead with their name and carry the key only as a tooltip.
 function label(p){
   const synthetic = p.asset==='mf' || /^(PM\d|INF[0-9A-Z]{9})/.test(p.ticker);
   if(synthetic && p.name)
@@ -913,9 +910,9 @@ const INFO={
  proceeds:"Cash received from sales, over all time. Money already out of the market.",
  market_value:"Shares currently held x the broker's latest price. Only what is still "
    +"owned, which is why it can sit far below Invested once you have sold.",
- dividends:"Dividends recorded. On the US side these are reconstructed from DRIP "
-   +"reinvestment orders, so cash dividends taken as cash are invisible. On the India "
-   +"side this is 0 because Zerodha's tradebook carries no dividend rows at all.",
+ dividends:"Dividends recorded, which is not the same as dividends received. Where "
+   +"they are reconstructed from reinvestment orders, any paid out as cash are "
+   +"invisible; where the imported history carries no dividend rows, this reads 0.",
  net_profit:"Sold + Dividends + Value - Invested. The whole-life result in currency, "
    +"including positions you have closed.",
  days_held:"Days actually owning shares, not first-to-last span — a position you exited "

@@ -178,7 +178,7 @@ class PositionSnapshots(unittest.TestCase):
             import ingest as I
             db.position("RELIANCE", 10, 100.0, broker="zerodha", currency="INR")
             db.position("PM1-FUND", 5, 50.0, broker="paytm", currency="INR", asset="mf")
-            I.upsert_positions(db.conn, [{"ticker": "AAPL", "quantity": 1, "price": 200.0}])
+            I.upsert_positions(db.conn, [{"ticker": "AAPL", "quantity": 1, "price": 200.0}], broker="robinhood")
             db.conn.commit()
             got = {r["broker"]: r["n"] for r in db.conn.execute(
                 "SELECT broker, COUNT(*) n FROM positions GROUP BY broker")}
@@ -188,7 +188,7 @@ class PositionSnapshots(unittest.TestCase):
         with TempDB() as db:
             import ingest as I
             db.position("OLD", 99, 1.0, broker="robinhood")
-            I.upsert_positions(db.conn, [{"ticker": "NEW", "quantity": 1, "price": 200.0}])
+            I.upsert_positions(db.conn, [{"ticker": "NEW", "quantity": 1, "price": 200.0}], broker="robinhood")
             db.conn.commit()
             rows = [r["ticker"] for r in db.conn.execute(
                 "SELECT ticker FROM positions WHERE broker='robinhood'")]
@@ -197,7 +197,7 @@ class PositionSnapshots(unittest.TestCase):
     def test_broker_and_currency_are_stamped(self):
         with TempDB() as db:
             import ingest as I
-            I.upsert_positions(db.conn, [{"ticker": "AAPL", "quantity": 1, "price": 200.0}])
+            I.upsert_positions(db.conn, [{"ticker": "AAPL", "quantity": 1, "price": 200.0}], broker="robinhood")
             db.conn.commit()
             r = db.conn.execute("SELECT broker,currency FROM positions").fetchone()
             self.assertEqual((r["broker"], r["currency"]), ("robinhood", "USD"))

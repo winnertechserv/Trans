@@ -18,28 +18,6 @@ MARKETS = {
            "benchmark": "^NSEI", "suffix": ".NS"},
 }
 DEFAULT = "us"
-
-# Where each broker's TRADE HISTORY comes from, which is not the same question as where
-# its holdings come from. Holdings and prices are a live read on every broker here; the
-# order history is not. Kite's API serves the current day's orders and nothing earlier,
-# and Paytm has no API at all, so for those two the history only moves when a file is
-# dropped into sync/inbox. Without this distinction the dashboard tells a user to "run a
-# sync" to close a gap that no sync can close.
-HISTORY_SOURCE = {
-    "robinhood": {"live": True, "label": "Robinhood",
-                  "how": "fetched from the broker on every sync"},
-    "zerodha":   {"live": False, "label": "Zerodha",
-                  "how": "needs a tradebook CSV from Zerodha Console in sync/inbox; "
-                         "Kite's API serves the current day's orders only"},
-    "paytm":     {"live": False, "label": "Paytm Money",
-                  "how": "needs the financial-year statement PDF in sync/inbox; "
-                         "Paytm Money has no API"},
-}
-
-
-def history_source(broker):
-    return HISTORY_SOURCE.get(
-        broker, {"live": True, "label": broker, "how": "fetched on every sync"})
 BROKER_TO_MARKET = {b: k for k, m in MARKETS.items()
                     for b in (m.get("brokers") or [m["broker"]])}
 
@@ -56,12 +34,24 @@ def broker_of(key):
 def brokers_of(key):
     """Every broker whose holdings belong to this market.
 
-    A country is not one broker: Indian mutual funds sit at Paytm while the demat is at
-    Zerodha, and both are rupees in the same portfolio. Reads span all of them; sync
-    prompts still target one, since each broker is fetched its own way.
+    A country is not one broker: one user's funds sit at a second provider while the
+    demat is at the first, and both are the same currency in the same portfolio. Reads
+    span all of them; sync prompts still target one, since each broker is fetched its
+    own way.
+
+    The list comes from the broker registry rather than from this file, so a user who
+    adds their own broker under `brokers` in config.json gets it counted in the right
+    market without editing code. The built-in names stay as the floor: a registry that
+    somehow came back empty should not silently hide a user's holdings.
     """
     m = get(key)
-    return list(m.get("brokers") or [m["broker"]])
+    base = list(m.get("brokers") or [m["broker"]])
+    try:
+        import brokers as B
+        extra = [b for b in B.of_market(m["key"]) if b not in base]
+    except Exception:
+        extra = []
+    return base + extra
 
 
 def all_markets():

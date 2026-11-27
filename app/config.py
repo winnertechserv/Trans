@@ -32,7 +32,14 @@ def _req(path, hint):
             f"  cp config.example.json config.json  and set it.\n  {hint}")
     return cur
 
-def account_number():        return _req("broker.account_number", "Your Robinhood account number.")
+def account_number():
+    """The primary broker's account number, for integrations that need one.
+
+    Only read by broker integrations that require it. A CSV or JSON import
+    never touches this, so a clone that imports files needs no `broker` block.
+    """
+    return _req("broker.account_number",
+                "Your account number at the broker you sync from.")
 def crypto_account_number():
     try: return _req("broker.crypto_account_number", "")
     except ConfigError: return account_number()
