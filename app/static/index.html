@@ -34,6 +34,11 @@
 /* ── Base ─────────────────────────────────────────────────────────────────────────── */
 *{box-sizing:border-box}
 html{scroll-padding-top:64px;scrollbar-color:var(--line-strong) transparent;
+  /* The second reason the page used to move: Research and Dividends are short enough
+     not to scroll while Holdings and Daily buys are not, so on any platform with
+     classic (non-overlay) scrollbars the content shifted by the scrollbar's width each
+     way. Reserving the gutter costs ~15px and makes the shift impossible. */
+  scrollbar-gutter:stable;
   -webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);
   font:14px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text",
@@ -51,11 +56,17 @@ code{font:12.5px/1.4 ui-monospace,"SF Mono",Menlo,monospace;background:var(--chi
 .skip:focus{top:12px}
 
 /* Every band shares one content column, so the left and right edges of the header,
-   the tabs, the page and the footer line up at any width. */
+   the tabs, the page and the footer line up at any width — and, just as importantly,
+   at every tab. The wide tables used to push this to 2000px and the narrow ones let it
+   fall back, which moved the header, the KPI figures, the tab bar and the footer
+   sideways on every single tab change: on a 2560px monitor, by 280px. The extra room
+   bought nothing. Measured at a 1440px column, the widest table in the app needs
+   1170px of it and no header wraps; the tables are width:100%, so the only thing the
+   extra 560px ever added was space between columns. One width, and the furniture
+   stays where the eye left it. Anything genuinely wider than the column — the
+   fundamentals matrix, which is one column per holding and overflows at any page
+   width — scrolls inside its own .wrap, which is where horizontal scrolling belongs. */
 .top,.kpis,nav,main,footer{padding-inline:max(var(--gutter),calc((100% - var(--page-max)) / 2))}
-/* Holdings and the fundamentals matrix are wide tables: the whole column widens with
-   them rather than just the table, so the edges still agree. */
-body.wide{--page-max:2000px}
 
 /* ── Shell: brand, market, freshness, and the money-flow summary ─────────────────── */
 .shell{background:var(--shell);color:var(--shell-ink);
@@ -610,11 +621,10 @@ async function boot(){
   applyRoute(routeFrom(location.pathname),{replace:true});   // deep link / refresh
 }
 function render(){
-  // Wide tables, not prose. The class sits on <body> so the header, tabs, page and footer
-  // all widen together and their edges keep agreeing.
+  // No per-tab width any more — see the .top,.kpis,nav,main,footer rule. Every tab gets
+  // the same column, so switching tabs changes what is in the page and nothing about
+  // where the page is.
   hideTip();
-  document.body.classList.toggle('wide',
-    tab==='holdings'||tab==='value'||(tab==='fund'&&fundView==='matrix'));
   ({overview,holdings,buys,div:divs,analysis,fund,value:valuation,
     research,sync:syncv}[tab])();
 }
