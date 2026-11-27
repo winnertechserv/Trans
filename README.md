@@ -71,7 +71,7 @@ year, filtered by asset.
 | **Analysis** | sector exposure, concentration, the sub-1% tail, capital deployed by month/quarter/year |
 | **Fundamentals** | three-way compare, or every stock against every metric in one grid |
 | **Intrinsic value** | owner earnings four ways, with the assumptions behind every figure |
-| **Neff screen** | John Neff's low-P/E filter, step by step — and the one tab you can type into: screen any stock, held or not, on your own estimates |
+| **Neff screen** | John Neff's low-P/E filter, step by step — and the one tab you can type into: screen any stock, held or not, against the whole market or against its own sector |
 | **Research** | optional TradingAgents reports per holding (see below) |
 | **Sync & cost** | sync prompts, backup and restore, token/cost ledger |
 
@@ -403,7 +403,7 @@ Gitignored. Holds every personal value in the project.
 | `backup.keep_daily` / `keep_monthly` | retention (default 30 / 12) |
 | `port` | default 8787 |
 | `valuation` | optional intrinsic-value dials — discount rate, growth cap, maintenance-capex basis |
-| `neff` | optional Neff-screen dials, and `neff.benchmarks.<market>` — the market P/E, yield and growth the relative rules need. No default ships; you can also set it on the tab itself, where it is saved in the database and wins over this file |
+| `neff` | optional Neff-screen dials, `neff.scope` (`market` or `sector`), and `neff.benchmarks.<market>` — the P/E, yield and growth the relative rules need, optionally per sector. No default ships; set it on the tab instead, where **Pull** reads a P/E and yield off a proxy ETF and the result is saved in the database and wins over this file |
 | `tradingagents` | optional research integration — see [Research setup](docs/RESEARCH.md) |
 
 ## Research (optional)

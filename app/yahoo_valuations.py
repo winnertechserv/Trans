@@ -120,6 +120,72 @@ print(json.dumps({"data": out, "problems": problems}))
 '''
 
 
+# A second, much smaller worker: the quote-level metrics an index proxy carries, rather
+# than three years of statements. Separate from _WORKER on purpose — that one refuses a
+# symbol whose reporting currency differs from the holding's, which is right for
+# per-share figures off a cash flow statement and meaningless for a P/E multiple.
+_QUOTE_WORKER = r'''
+import json, sys
+import yfinance as yf
+
+out, problems = {}, {}
+for sym in sys.argv[1:]:
+    try:
+        i = yf.Ticker(sym).get_info() or {}
+    except Exception as e:
+        problems[sym] = ("%s: %s" % (type(e).__name__, e))[:140]
+        continue
+    pe = i.get("trailingPE")
+    # Yahoo is not consistent about which of these is a fraction and which is a
+    # percentage: for one ETF `yield` is 0.01 while `dividendYield` is 1.0 for the same
+    # 1%. Take them in order of how often they are a fraction, and treat anything above
+    # 0.5 as a percentage, because no index proxy yields fifty per cent.
+    y = None
+    for k in ("yield", "trailingAnnualDividendYield", "dividendYield"):
+        v = i.get(k)
+        if isinstance(v, (int, float)):
+            y = v / 100.0 if v > 0.5 else float(v)
+            break
+    if pe is None and y is None:
+        problems[sym] = ("Yahoo returns no P/E or yield for this symbol. Indices carry "
+                         "price only — name the ETF that tracks it instead")
+        continue
+    out[sym] = {"pe": pe, "yield": y, "name": i.get("shortName"),
+                "quote_type": i.get("quoteType")}
+print(json.dumps({"metrics": out, "problems": problems}))
+'''
+
+
+def quote_metrics(symbols, vp=None, timeout=120):
+    """({symbol: {pe, yield, name, quote_type}}, {symbol: why not}) from Yahoo.
+
+    Used for a benchmark proxy, not for a holding. An index symbol comes back as a
+    problem rather than a blank, because "^NSEI has no P/E" is a fact about Yahoo that
+    the user can act on by naming the ETF instead.
+    """
+    symbols = [s for s in dict.fromkeys(s.strip() for s in symbols) if s]
+    if not symbols:
+        return {}, {}
+    vp = vp or venv_python()
+    if not vp:
+        return {}, {"*": "no TradingAgents virtualenv configured — set "
+                         "tradingagents.venv_python in config.json to an interpreter "
+                         "that has yfinance installed, or type the figures in"}
+    try:
+        p = subprocess.run([vp, "-c", _QUOTE_WORKER] + symbols,
+                           capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {}, {"*": f"Yahoo did not answer within {timeout}s"}
+    if p.returncode != 0 or not p.stdout.strip():
+        why = ((p.stderr or "").strip().splitlines() or ["no output"])[-1]
+        return {}, {"*": why[:140]}
+    try:
+        got = json.loads(p.stdout.strip().splitlines()[-1])
+    except ValueError as e:
+        return {}, {"*": f"unreadable reply: {e}"}
+    return got.get("metrics") or {}, got.get("problems") or {}
+
+
 def venv_python():
     """The interpreter that has yfinance, or None.
 

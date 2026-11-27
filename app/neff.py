@@ -74,7 +74,18 @@ BENCHMARK_FIELDS = {"pe": False, "yield": True, "growth": True}
 # Both matter more than they look. "20.65" is not a fact about the world until you say
 # which index it is and as of when, and a screen that cannot tell you is one whose
 # relative tests you cannot check.
-TEXT_FIELDS = {"label", "asof"}
+TEXT_FIELDS = {"label", "asof", "proxy", "scope"}
+
+# What a benchmark is measured over. Neff's own relative P/E was against the whole
+# market, and that stays the default because it is his method: he bought out-of-favour
+# *sectors*, and a sector-relative screen would price that away — the cheap bank in the
+# cheap sector comes out fairly valued against other banks, which is exactly the stock
+# he wanted. But a market-relative screen marks every utility a buy and no software
+# company ever, because those industries structurally trade at 12x and 30x. Both
+# questions are worth asking, so both are available and every row says which it was
+# judged against.
+SCOPES = ("market", "sector")
+DEFAULT_SCOPE = "market"
 
 CAVEAT_FAST = ("growth above {cap:.0%} — Neff distrusted growth this fast. It rarely "
                "persists for long, and the market usually charges for it, which is the "
@@ -96,6 +107,34 @@ UNTESTABLE = (
     "Solid companies in growing fields, with a fundamental case you can state. Neff "
     "read the filings; a ratio cannot.",
 )
+
+
+def cohort_key(sector=None):
+    """'' for the whole market, '@SECTOR' for one sector.
+
+    Sector rows share the `screen_inputs` table with the per-ticker overrides, and the
+    '@' keeps the two apart: no exchange lists a symbol starting with one, so a cohort
+    key can never collide with a stock somebody adds to the screen.
+    """
+    sec = (sector or "").strip().upper()
+    return ("@" + sec) if sec else ""
+
+
+def cohort_sector(key):
+    """The sector a cohort key names, or None for the market row."""
+    return key[1:].lower() if key.startswith("@") else None
+
+
+def scope(c=None, market=None):
+    """Whether benchmarks are per market or per sector."""
+    v = None
+    if c is not None and market:
+        v = stored(c, market).get("", {}).get("scope")
+    if v is None:
+        v = (CFG.load().get(SCREEN) or {}).get("scope") \
+            if isinstance(CFG.load().get(SCREEN), dict) else None
+    v = str(v or "").strip().lower()
+    return v if v in SCOPES else DEFAULT_SCOPE
 
 
 def thresholds(cfg=None):
@@ -135,13 +174,18 @@ def save(c, market, ticker, fields):
     way to undo a typed override and it is the obvious one: clear the box.
     """
     ticker = (ticker or "").strip().upper()
-    allowed = dict(BENCHMARK_FIELDS) if not ticker else dict(FIELDS)
-    if not ticker:
+    is_cohort = (not ticker) or ticker.startswith("@")
+    allowed = dict(BENCHMARK_FIELDS) if is_cohort else dict(FIELDS)
+    if is_cohort:
         allowed.update({f: None for f in TEXT_FIELDS})
+        if ticker:
+            allowed.pop("scope", None)   # one scope for the market, not one per sector
     wrote = []
     for k, v in (fields or {}).items():
         k = str(k).strip().lower()
         if k not in allowed:
+            continue
+        if k == "scope" and str(v or "").strip().lower() not in SCOPES:
             continue
         if k in TEXT_FIELDS and v is not None and str(v).strip():
             c.execute("INSERT INTO screen_inputs(screen,market,ticker,field,text_value,"
@@ -188,22 +232,36 @@ def stored(c, market):
     return out
 
 
-def benchmark(c, market):
-    """What the market itself offers: P/E, yield, growth — and where it came from.
+def _cfg_benchmark(market, key):
+    """The config.json block for one cohort, or {}."""
+    cfg = CFG.load().get(SCREEN)
+    cfg = cfg if isinstance(cfg, dict) else {}
+    marks = cfg.get("benchmarks")
+    base = marks.get(market) if isinstance(marks, dict) else None
+    base = base if isinstance(base, dict) else {}
+    sec = cohort_sector(key)
+    if sec is None:
+        return base
+    secs = base.get("sectors")
+    sub = secs.get(sec) if isinstance(secs, dict) else None
+    return sub if isinstance(sub, dict) else {}
 
-    Saved on the screen wins over config.json. The screen is where you will be when
-    the index moves, and a figure you can only change by editing a file and restarting
-    is a figure that silently goes stale.
+
+def benchmark(c, market, key=""):
+    """What one cohort offers: P/E, yield, growth — and where each came from.
+
+    `key` is '' for the whole market or '@SECTOR' for one sector. Saved on the screen
+    wins over config.json: the screen is where you will be when the index moves, and a
+    figure you can only change by editing a file and restarting is a figure that
+    silently goes stale.
 
     Always returns a dict. `ready` is False when any of the three is missing, and the
     three rules that need it then say so rather than guessing at one.
     """
-    cfg = (CFG.load().get(SCREEN) or {})
-    cfg = cfg if isinstance(cfg, dict) else {}
-    marks = cfg.get("benchmarks") or {}
-    base = marks.get(market) if isinstance(marks, dict) else None
-    base = base if isinstance(base, dict) else {}
-    out = {"label": base.get("label"), "asof": base.get("asof"),
+    base = _cfg_benchmark(market, key)
+    out = {"key": key, "sector": cohort_sector(key),
+           "label": base.get("label"), "asof": base.get("asof"),
+           "proxy": base.get("proxy"),
            "pe": None, "yield": None, "growth": None,
            "source": None, "total_return_ratio": None, "ready": False}
     from_cfg = False
@@ -215,20 +273,110 @@ def benchmark(c, market):
                 from_cfg = True
         except (TypeError, ValueError):
             pass
-    saved = stored(c, market).get("", {})
+    saved = stored(c, market).get(key, {})
     from_db = False
     for f in BENCHMARK_FIELDS:
         if saved.get(f) is not None:
             out[f] = saved[f]
             from_db = True
     for f in TEXT_FIELDS:
-        if saved.get(f) is not None:
+        if f != "scope" and saved.get(f) is not None:
             out[f] = saved[f]
     out["source"] = ("saved on this screen" if from_db else
                      "config.json" if from_cfg else None)
-    out["ready"] = all(out[f] is not None for f in BENCHMARK_FIELDS) and out["pe"] > 0
-    if out["ready"]:
+    # Readiness in three parts, because the three relative rules do not need the same
+    # things. Relative P/E needs only a multiple; the yield test needs only a yield;
+    # the total return ratio needs all three. Gating all of them on the full set made
+    # a benchmark fetched from an ETF — which gives a real P/E and a real yield, and no
+    # growth rate, because nobody publishes one for an index — useless for the two
+    # rules it could perfectly well answer.
+    out["ready"] = out["pe"] is not None and out["pe"] > 0
+    out["yield_ready"] = out["yield"] is not None
+    out["trr_ready"] = out["ready"] and out["yield_ready"] and out["growth"] is not None
+    out["complete"] = out["trr_ready"]
+    if out["trr_ready"]:
         out["total_return_ratio"] = ((out["growth"] + out["yield"]) * 100.0) / out["pe"]
+    return out
+
+
+def benchmarks(c, market, sectors=()):
+    """{cohort key: benchmark} — the market's own, plus every sector asked for or set.
+
+    Sectors with holdings are included even when nothing is set for them, so the screen
+    can show an empty row to fill rather than hiding the gap.
+    """
+    keys = [""] + [cohort_key(s) for s in dict.fromkeys(sectors) if s]
+    for k in stored(c, market):
+        if k.startswith("@") and k not in keys:
+            keys.append(k)
+    return {k: benchmark(c, market, k) for k in dict.fromkeys(keys)}
+
+
+def _peer_group(sector):
+    """The sector a holding can be benchmarked against, or None.
+
+    "unknown" is not a peer group. A cohort of everything nobody has classified has no
+    shared multiple to speak of, so those holdings fall back to the market rather than
+    being measured against each other.
+    """
+    s = (sector or "").strip().lower()
+    return s if s and s != "unknown" else None
+
+
+def _median(xs):
+    xs = sorted(x for x in xs if x is not None)
+    if not xs:
+        return None
+    mid = len(xs) // 2
+    return xs[mid] if len(xs) % 2 else (xs[mid - 1] + xs[mid]) / 2.0
+
+
+def derive_from(rows, sector=None):
+    """A benchmark taken from the holdings themselves: the median of the cohort.
+
+    Honest only if labelled, and the UI labels it. This is not the market — it is the
+    middle of what you already own, so screening your holdings against it tells you
+    which of them are cheap relative to each other, and roughly half of them pass by
+    construction. It earns its place as the answer for growth, which no public source
+    publishes for an index, and as a starting point in a market where you have no
+    proxy ETF to point at.
+
+    Only the absolute figures are used, so this never depends on a benchmark existing.
+    """
+    use = [r for r in rows
+           if sector is None or r.get("peer_group") == sector]
+    pe = _median([r["pe"] for r in use])
+    y = _median([r["dividend_yield"] for r in use])
+    g = _median([r["eps_growth"] for r in use])
+    return {"pe": pe, "yield": y, "growth": g,
+            "n": sum(1 for r in use if r["pe"] is not None),
+            "n_cohort": len(use)}
+
+
+def on_file(c, symbol):
+    """{pe, yield, asof} for a proxy already in `fundamentals`, or None.
+
+    The cheapest route by far, and it costs no network: an index ETF you hold, or one a
+    sync has already fetched, carries exactly the two figures a benchmark needs. It can
+    be months old, so it comes back with the date it was measured and the screen shows
+    it.
+    """
+    sym = (symbol or "").strip().upper()
+    if not sym:
+        return None
+    out, asof = {}, None
+    for metric, field in (("pe", "pe"), ("dividend_yield", "yield")):
+        r = c.execute("SELECT value, asof FROM fundamentals WHERE ticker=? AND metric=?"
+                      " AND value IS NOT NULL ORDER BY asof DESC LIMIT 1",
+                      (sym, metric)).fetchone()
+        if r:
+            out[field] = r["value"]
+            asof = max(asof or r["asof"], r["asof"])
+    if not out:
+        return None
+    out.setdefault("pe", None)
+    out.setdefault("yield", None)
+    out["asof"] = asof
     return out
 
 
@@ -262,9 +410,10 @@ def steps(price, eps, dividend, growth, bm=None):
     if price and price > 0 and dividend is not None:
         out["dividend_yield"] = dividend / price
     if bm and bm.get("ready"):
-        out["market_total_return_ratio"] = bm["total_return_ratio"]
         if out["pe"]:
             out["relative_pe"] = out["pe"] / bm["pe"]
+    if bm and bm.get("trr_ready"):
+        out["market_total_return_ratio"] = bm["total_return_ratio"]
     if out["pe"] and out["pe"] > 0 and growth is not None \
             and out["dividend_yield"] is not None:
         out["total_return_ratio"] = ((growth + out["dividend_yield"]) * 100.0) / out["pe"]
@@ -299,13 +448,13 @@ def _need_growth(th, bm):
 
 
 def _need_yield(th, bm):
-    if bm and bm.get("ready"):
+    if bm and bm.get("yield_ready"):
         return f"above the market's {bm['yield']:.2%}"
     return "above the market's"
 
 
 def _need_trr(th, bm):
-    if bm and bm.get("ready"):
+    if bm and bm.get("trr_ready"):
         return (f"{th['trr_multiple']:g}x the market's {bm['total_return_ratio']:.2f}"
                 f" — at least {th['trr_multiple'] * bm['total_return_ratio']:.2f}")
     return f"{th['trr_multiple']:g}x the market's"
@@ -316,6 +465,16 @@ def _need_roe(th, bm):
 
 
 NO_BENCHMARK = "needs the market's own figures — set the benchmark above"
+# What each benchmark-dependent rule is actually waiting for. One message for all three
+# was wrong the moment a benchmark could be half-set: "set the benchmark" is unhelpful
+# advice to someone who just did, and whose P/E arrived but whose growth rate cannot.
+NEEDS_BM = {
+    "rel_pe": ("ready", "needs the benchmark's P/E — set one above"),
+    "yield": ("yield_ready", "needs the benchmark's dividend yield — set one above"),
+    "trr": ("trr_ready", "needs the benchmark's P/E, yield and growth rate together. "
+                         "Growth is the one no public source publishes for an index, "
+                         "so it has to be yours"),
+}
 
 RULES = (
     {"key": "pe_floor", "label": "P/E above the floor", "core": False,
@@ -364,9 +523,9 @@ def judge(m, th, bm, roe=None):
         res = {"key": r["key"], "label": r["label"], "core": r["core"],
                "need": need, "actual": v, "pass": None, "why": r["why"],
                "unjudged": None}
-        needs_bm = r["key"] in ("rel_pe", "yield", "trr")
-        if needs_bm and not (bm and bm.get("ready")):
-            res["unjudged"] = NO_BENCHMARK
+        gate = NEEDS_BM.get(r["key"])
+        if gate and not (bm and bm.get(gate[0])):
+            res["unjudged"] = gate[1]
         elif v is None:
             res["unjudged"] = "no figure on file"
         elif r["key"] == "pe_floor":
@@ -566,11 +725,12 @@ def results(c, market=None):
     import analytics as A
     import markets as MK
     mk = MK.get(market)["key"]
-    th, bm = thresholds(), benchmark(c, mk)
+    th = thresholds()
+    sc = scope(c, mk)
     rows_in, _ov = A.results(c, market=mk)
     names = A.company_names(c)
     typed_all = stored(c, mk)
-    held, out, na = set(), [], []
+    held, plan, na, seen_sectors = set(), [], [], []
     for r in sorted((x for x in rows_in if x["market_value"] > 0),
                     key=lambda x: -x["market_value"]):
         t = r["ticker"]
@@ -583,22 +743,119 @@ def results(c, market=None):
         if sector in V.SKIP_SECTORS or (r.get("asset") in V.SKIP_ASSETS):
             na.append({"ticker": t, **base})
             continue
+        peer = _peer_group(sector)
+        if peer and peer not in seen_sectors:
+            seen_sectors.append(peer)
         price = (r["market_value"] / r["quantity"]) if r.get("quantity") else None
-        out.append({**base, **screen_one(c, t, price, typed_all.get(t), th, bm)})
+        plan.append((t, price, typed_all.get(t), {**base, "peer_group": peer}))
     for t, typed in sorted(typed_all.items()):
-        if not t or t in held:
+        if not t or t in held or t.startswith("@"):
             continue
-        out.append({"name": names.get(t), "sector": None, "sector_label": None,
-                    "held": False, "quantity": None, "market_value": None,
-                    "weight": None, **screen_one(c, t, None, typed, th, bm)})
-    return {"market": mk, "benchmark": bm, "thresholds": th,
+        sector = S.sector_of(t)
+        peer = _peer_group(sector)
+        if peer and peer not in seen_sectors:
+            seen_sectors.append(peer)
+        plan.append((t, None, typed, {
+            "name": names.get(t), "sector": sector, "peer_group": peer,
+            "held": False,
+            "sector_label": S.label(sector) if sector else None,
+            "quantity": None, "market_value": None, "weight": None}))
+
+    bms = benchmarks(c, mk, seen_sectors)
+    market_bm = bms[""]
+
+    def pick(sector):
+        """(benchmark, which cohort, did it fall back) for one row."""
+        if sc == "sector" and sector:
+            k = cohort_key(sector)
+            rec = bms.get(k)
+            if rec and rec["ready"]:
+                return rec, k, False
+            return market_bm, "", True
+        return market_bm, "", False
+
+    out = []
+    for t, price, typed, base in plan:
+        bm, key, fell_back = pick(base.get("peer_group"))
+        row = screen_one(c, t, price, typed, th, bm)
+        row["benchmark_key"] = key
+        row["benchmark_label"] = bm.get("label")
+        row["benchmark_fallback"] = fell_back
+        out.append({**base, **row})
+    return {"market": mk, "scope": sc, "scopes": list(SCOPES),
+            "benchmark": market_bm, "benchmarks": bms,
+            "sectors": [{"key": k, "label": S.label(k),
+                         "cohort": cohort_key(k),
+                         "n": sum(1 for r in out if r.get("peer_group") == k)}
+                        for k in sorted(seen_sectors, key=S.label)],
+            "thresholds": th,
             "rules": [{"key": r["key"], "label": r["label"], "core": r["core"],
-                       "need": r["need"](th, bm), "why": r["why"]}
-                      for r in RULES if r["need"](th, bm) is not None],
+                       "need": r["need"](th, market_bm), "why": r["why"]}
+                      for r in RULES if r["need"](th, market_bm) is not None],
             "untestable": list(UNTESTABLE),
             "fields": FIELDS, "benchmark_fields": BENCHMARK_FIELDS,
-            "text_fields": sorted(TEXT_FIELDS),
+            "text_fields": sorted(f for f in TEXT_FIELDS if f != "scope"),
             "rows": out, "not_applicable": na}
+
+
+# What a proposed benchmark can be built from, strongest first. Named here because the
+# screen shows which one answered, and "where did 22.6 come from" is the first question
+# anyone sensible asks of a benchmark.
+PROPOSE_SOURCES = {
+    "yahoo": "fetched from Yahoo just now",
+    "file": "already on file for that symbol, from an earlier fetch",
+    "derived": "the median of the holdings in this cohort — not the market",
+}
+
+
+def propose(c, market, key="", symbol=None, live=True, rows=None):
+    """Figures for a cohort's benchmark, from whatever source can supply them.
+
+    Proposes; never saves. P/E and yield come from a proxy instrument — an ETF that
+    tracks the index, because Yahoo gives an index itself price and nothing else.
+    Growth comes from neither: no public source publishes a forward earnings growth
+    rate for an index, so it falls back to the median of the cohort's own holdings and
+    says so. Each figure carries where it came from, and anything with no source comes
+    back as None rather than as a plausible number.
+    """
+    import markets as MK
+    mk = MK.get(market)["key"]
+    rec = benchmark(c, mk, key)
+    sym = (symbol or rec.get("proxy") or "").strip().upper()
+    out = {"key": key, "sector": cohort_sector(key), "proxy": sym or None,
+           "pe": None, "yield": None, "growth": None, "asof": None,
+           "sources": {}, "problems": {}, "name": None}
+    if sym:
+        f = on_file(c, sym)
+        if f:
+            for field in ("pe", "yield"):
+                if f.get(field) is not None:
+                    out[field] = f[field]
+                    out["sources"][field] = "file"
+            out["asof"] = f.get("asof")
+        if live:
+            import yahoo_valuations as Y
+            got, problems = Y.quote_metrics([sym])
+            hit = got.get(sym)
+            if hit:
+                out["name"] = hit.get("name")
+                for field in ("pe", "yield"):
+                    if hit.get(field) is not None:
+                        out[field] = hit[field]
+                        out["sources"][field] = "yahoo"
+                        out["asof"] = dt.date.today().isoformat()
+            out["problems"] = problems
+    if rows is None:
+        rows = results(c, mk)["rows"]
+    d = derive_from(rows, cohort_sector(key))
+    out["derived"] = d
+    for field in ("pe", "yield", "growth"):
+        if out.get(field) is None and d.get(field) is not None:
+            out[field] = d[field]
+            out["sources"][field] = "derived"
+    out["source_labels"] = {f: PROPOSE_SOURCES.get(sname, sname)
+                            for f, sname in out["sources"].items()}
+    return out
 
 
 def main(argv=None):
@@ -610,7 +867,7 @@ def main(argv=None):
     finally:
         c.close()
     bm = res["benchmark"]
-    if bm["ready"]:
+    if bm["trr_ready"]:
         print(f"benchmark {bm.get('label') or res['market']}: P/E {bm['pe']:.2f} · "
               f"yield {bm['yield']:.2%} · growth {bm['growth']:.2%} · "
               f"TRR {bm['total_return_ratio']:.2f}  ({bm['source']})\n")

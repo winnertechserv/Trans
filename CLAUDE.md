@@ -85,13 +85,14 @@ as a view on what anything is worth.
 
 **"neff screen" / "low P/E screen" / "total return ratio"** —
 `python3 app/neff.py [us|in]`, and the Neff screen tab. It runs John Neff's six steps
-over whatever is on file. The benchmark it needs — the market's own P/E, yield and
-growth — has no default and is not in the repo: it is set per market on the tab itself
-(saved in the database) or under `neff.benchmarks` in `config.json`, and without it the
-three relative rules stay unjudged rather than guessing. The tab is also the one place
-in this app that takes figures from the user: a typed price, EPS, dividend or pair of
-forward EPS estimates overrides the data for that stock and is remembered. Report the
-result as a filter it passed or failed, never as a view on the stock.
+over whatever is on file. The benchmark it needs has no default and is not in the repo:
+it is set per cohort on the tab (saved in the database) or under `neff.benchmarks` in
+`config.json`. **Pull** reads a P/E and a dividend yield from a proxy ETF — the
+database first, then Yahoo through `yahoo_valuations.quote_metrics` — and a growth rate
+from nowhere, because no public source publishes one for an index. The tab is also the
+one place in this app that takes figures from the user: a typed price, EPS, dividend or
+pair of forward EPS estimates overrides the data for that stock and is remembered.
+Report the result as a filter it passed or failed, never as a view on the stock.
 
 **"backup"** — `python3 app/backup.py snapshot manual` (or POST /api/backup). Only the
 database file is copied; code lives in git, not Drive. Snapshots go to
@@ -223,6 +224,22 @@ regenerates them on every start; if you need them sooner, run `python3 app/sync.
   has typed no estimate the screen falls back to a trailing EPS CAGR, caps it at
   `growth_cap` and says on the row that it is looking backwards. A rate the user typed
   is never capped.
+- **An index has no P/E; the ETF that tracks it does.** Yahoo returns `^GSPC`, `^NSEI`
+  and `^NSEBANK` a price and nothing else, so a benchmark is read off a proxy fund
+  (VOO, NIFTYBEES.NS, XLK, BANKBEES.NS). Yahoo is also inconsistent about whether
+  `yield` and `dividendYield` are fractions or percentages for the same fund, so
+  anything above 0.5 is treated as a percentage.
+- **Benchmark readiness is three gates, not one.** `ready` (a P/E) runs the relative
+  P/E test, `yield_ready` runs the yield test, `trr_ready` needs all three and runs
+  step 6. Gating all of them on the full set made a benchmark pulled from an ETF —
+  real P/E, real yield, no growth — useless for two rules it could answer.
+- **`scope` picks what a stock is measured against**, `market` (Neff's own, the
+  default) or `sector`. Neff compared to the whole market *on purpose*: he bought
+  out-of-favour industries, and a sector-relative screen prices that away. Sector scope
+  is there because a single multiple marks every bank a buy and no software company
+  ever. Cohorts are stored under `ticker = '@SECTOR'` in `screen_inputs`; `unknown` is
+  not a peer group, and a sector with no benchmark falls back to the market with
+  `benchmark_fallback` set so the row can say so.
 - **A missing dividend yield is read as zero only for a company the quote source
   otherwise covers.** That source omits the field for a non-payer rather than writing a
   zero, so `market_cap` or `pe` present with no `dividend_yield` is an answer; nothing

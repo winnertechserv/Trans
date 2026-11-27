@@ -118,6 +118,24 @@ class H(BaseHTTPRequestHandler):
                 NF.save(c, mk, body.get("ticker"), body.get("fields") or {})
                 return self._json({"ok": True,
                                    **NF.results(c, market=mk), "market_meta": MK.get(mk)})
+            if u.path == "/api/neff/propose":
+                # Proposes figures for one or more benchmark cohorts and saves none of
+                # them. The screen fills its boxes with the result and the user decides.
+                mk = MK.get(body.get("market"))["key"]
+                keys = body.get("keys")
+                syms = dict(body.get("symbols") or {})
+                if keys is None:
+                    keys = [body.get("key") or ""]
+                    if body.get("symbol"):
+                        syms.setdefault(keys[0], body["symbol"])
+                live = body.get("live", True)
+                rows = NF.results(c, market=mk)["rows"]   # once, not once per cohort
+                out = {}
+                for k in keys[:40]:
+                    out[k] = NF.propose(c, mk, k, syms.get(k), live=live, rows=rows)
+                return self._json({"ok": True, "market": mk,
+                                   "proposals": out,
+                                   "sources": NF.PROPOSE_SOURCES})
             if u.path == "/api/neff/remove":
                 mk = MK.get(body.get("market"))["key"]
                 NF.remove(c, mk, body.get("ticker"))

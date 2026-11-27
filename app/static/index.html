@@ -352,6 +352,12 @@ details[open]{padding-bottom:10px}
 .nff>span{font-size:12px;color:var(--mut);white-space:nowrap}
 .nff input{width:116px}
 .nff.wide input{width:200px}
+/* The benchmark table's own inputs: no label above each one, because the column
+   heading is the label. */
+.bmi{width:88px;height:32px;padding:0 8px}
+.bmi.bmw{width:150px}
+#nbtab td{vertical-align:middle}
+#nbtab td .cname{max-width:260px;white-space:normal}
 .rule-pass{color:var(--pos);font-weight:650;letter-spacing:.02em}
 .rule-fail{color:var(--neg);font-weight:650;letter-spacing:.02em}
 .rule-na{color:var(--mut)}
@@ -1606,6 +1612,9 @@ async function valuation(){
 // a filing and a forecast is the whole of the investment case.
 let NEFF=null, neffKey=pref('neffKey','trr_vs_market'), neffDir=pref('neffDir',-1),
     neffOpen=null, neffAdd=false, neffErr='';
+// Figures a Pull proposed and nobody has saved. Kept out of NEFF on purpose: they are
+// a suggestion sitting in the boxes, and a re-render must not promote them to fact.
+let neffPulled={}, neffPullNote='';
 
 // Which stored fields are rates. Held as fractions everywhere — typed, shown and
 // compared as percentages — and the server says which is which so the two halves
@@ -1686,7 +1695,7 @@ function neffSteps(r,bm,sym){
   const S=[
     ['P/E','Price ÷ EPS',
      i.price!=null&&i.eps?`${n(i.price)} ÷ ${n(i.eps)}`:null, r.pe, v=>fmt(v,1)],
-    ['Relative P/E','stock P/E ÷ market P/E',
+    ['Relative P/E','stock P/E ÷ benchmark P/E',
      r.pe&&bm.ready?`${fmt(r.pe,1)} ÷ ${fmt(bm.pe,2)}`:null, r.relative_pe, v=>pct(v,0)],
     ['Dividend yield','Dividend ÷ Price',
      i.dividend!=null&&i.price?`${n(i.dividend)} ÷ ${n(i.price)}`:null,
@@ -1700,8 +1709,8 @@ function neffSteps(r,bm,sym){
      r.eps_growth!=null&&r.dividend_yield!=null&&r.pe
        ?`(${fmt(r.eps_growth*100,1)} + ${fmt(r.dividend_yield*100,1)}) ÷ ${fmt(r.pe,1)}`:null,
      r.total_return_ratio, v=>fmt(v,2)],
-    ['TRR vs market','stock TRR ÷ market TRR',
-     r.total_return_ratio!=null&&bm.ready
+    ['TRR vs benchmark','stock TRR ÷ benchmark TRR',
+     r.total_return_ratio!=null&&bm.trr_ready
        ?`${fmt(r.total_return_ratio,2)} ÷ ${fmt(bm.total_return_ratio,2)}`:null,
      r.trr_vs_market, v=>fmt(v,2)+'×'],
   ];
@@ -1745,8 +1754,105 @@ async function neffScreen(){
   NEFF=d; drawNeff();
 }
 
+// --- the benchmark table -------------------------------------------------------
+// A cohort is whatever a stock is measured against: the whole market, or its own
+// sector. Both are rows in one table so the scope toggle changes what is listed and
+// nothing about how it is read.
+function cohortKeys(d){
+  return d.scope==='sector' ? ['', ...d.sectors.map(s=>s.cohort)] : [''];
+}
+function cohortsOf(d){
+  const mk={key:'',label:`All of ${MKT.label}`,n:d.rows.length,bm:d.benchmarks['']};
+  if(d.scope!=='sector') return [mk];
+  return [mk, ...d.sectors.map(s=>({key:s.cohort,label:s.label,n:s.n,
+                                    bm:d.benchmarks[s.cohort]||{}}))];
+}
+const qbm=(k,f)=>document.querySelector(`[data-nf="bm:${k}"][data-f="${f}"]`);
+// Where a pulled figure came from, in one glyph. `med` is the one that matters: it is
+// the median of your own holdings, which is not the market and must never look like it.
+const PULLTAG={yahoo:'live',file:'file',derived:'med'};
+function bmCell(co,f,val,ph,cls){
+  return `<input data-nf="bm:${esc(co.key)}" data-f="${esc(f)}" value="${esc(val??'')}"
+    placeholder="${esc(ph||'')}" class="bmi ${cls||''}" inputmode="decimal"
+    autocomplete="off" spellcheck="false"
+    aria-label="${esc(co.label)} ${esc(f)}">`;
+}
+function benchRow(co,d){
+  const b=co.bm||{}, p=neffPulled[co.key];
+  const val=(f,rate)=> (p && p[f]!=null) ? nshow(p[f],rate) : nshow(b[f],rate);
+  const txt=f=> (p && p[f]) ? p[f] : (b[f]||'');
+  const tag=f=>{
+    const sname=p&&p.sources&&p.sources[f]; if(!sname) return '';
+    return `<span class="src" data-tip="${esc((p.source_labels||{})[f]||sname)}">`
+      +`${esc(PULLTAG[sname]||sname)}</span>`;
+  };
+  const fell=d.scope==='sector'&&co.key&&!b.ready;
+  return `<tr>
+   <td class="txt"><b>${esc(co.label)}</b>
+     <div class="cname">${co.n} holding${co.n===1?'':'s'}${
+       co.key?(fell?' · no benchmark, falls back to the market':'')
+             :(d.scope==='sector'?' · the fallback':'')}</div></td>
+   <td class="txt">${bmCell(co,'label',txt('label'),p&&p.name||'name it','bmw')}</td>
+   <td class="txt">${bmCell(co,'proxy',txt('proxy'),'ETF symbol')}</td>
+   <td class="num">${bmCell(co,'pe',val('pe',false),'')}${tag('pe')}</td>
+   <td class="num">${bmCell(co,'yield',val('yield',true),'')}${tag('yield')}</td>
+   <td class="num">${bmCell(co,'growth',val('growth',true),'')}${tag('growth')}</td>
+   <td class="txt">${bmCell(co,'asof',txt('asof'),'YYYY-MM-DD')}</td>
+   <td class="num">${b.trr_ready?`<b>${fmt(b.total_return_ratio,2)}</b>`
+     :`<span class="miss" data-tip="${b.ready?'A P/E is enough for the relative-P/E test and a yield for the yield test, but the total return ratio needs all three. Growth is the one nothing can fetch.':'Nothing set yet.'}">—</span>`}
+     ${b.source?`<div class="cname">${esc(b.source)}</div>`:''}</td>
+   <td class="num" style="white-space:nowrap">
+     <button type="button" class="copy" data-npull="${esc(co.key)}">Pull</button>
+     <button type="button" class="copy" data-nbsave="${esc(co.key)}">Save</button></td>
+  </tr>`;
+}
+
+async function nfScope(sc){
+  const r=await post('/api/neff/save',{market:STATE.market,ticker:'',fields:{scope:sc}});
+  if(r.error){ neffErr=r.error; } else { NEFF=r; neffErr=''; }
+  drawNeff();
+}
+
+// Pull fills the boxes and saves nothing. The symbols come out of the DOM rather than
+// out of NEFF, so a proxy you have just typed and not yet saved is the one fetched.
+async function nfPull(key){
+  const keys = key==='*' ? cohortKeys(NEFF) : [key];
+  const symbols={};
+  keys.forEach(k=>{const el=qbm(k,'proxy'); if(el&&el.value.trim()) symbols[k]=el.value.trim();});
+  const note=$('#npullnote'); if(note) note.textContent='Fetching…';
+  const r=await post('/api/neff/propose',{market:STATE.market,keys,symbols});
+  if(r.error){ neffErr=r.error; return drawNeff(); }
+  const probs=[];
+  Object.entries(r.proposals||{}).forEach(([k,p])=>{
+    neffPulled[k]={...p, proxy:p.proxy||symbols[k]||null};
+    Object.values(p.problems||{}).forEach(x=>probs.push(x));
+  });
+  neffPullNote = probs.length ? probs[0]
+    : 'Filled in below — nothing is saved yet. Check them, then Save.';
+  drawNeff();
+}
+
+async function nfSaveBench(key){
+  const keys = key==='*' ? cohortKeys(NEFF) : [key];
+  const rates=neffRates(NEFF);
+  let last=null;
+  for(const k of keys){
+    const f=nfRead('bm:'+k,rates,NEFF.text_fields);
+    last=await post('/api/neff/save',{market:STATE.market,ticker:k,fields:f});
+    if(last&&last.error) break;
+    delete neffPulled[k];
+  }
+  if(last&&last.error){ neffErr=last.error; }
+  else { NEFF=last||NEFF; neffErr=''; neffPullNote=''; }
+  drawNeff();
+}
+
 function drawNeff(){
   const d=NEFF, bm=d.benchmark, th=d.thresholds, sym=MKT.symbol;
+  const cohorts=cohortsOf(d);
+  // "Ready" enough to judge anything at all: a P/E alone runs the relative-P/E test.
+  const bmReady = bm.ready || cohorts.some(co=>co.bm&&co.bm.ready);
+  const bmPartial = bmReady && !cohorts.some(co=>co.bm&&co.bm.trr_ready);
   const npick=(r,k)=>k==='ticker'?r.ticker
     :k==='price'?r.inputs.price :k==='eps'?r.inputs.eps
     :k==='passed'?r.verdict.passed :r[k];
@@ -1774,31 +1880,61 @@ function drawNeff(){
     and <b>step 4 is a forecast</b>, which is not the same kind of thing as the rest.</p>
   </div>
 
-  <div class="card" id="nbench">
+  <div class="card full" id="nbench">
    <div class="row" style="justify-content:space-between">
-    <h2 style="margin:0">The market you are measuring against</h2>
-    ${bm.ready?`<span class="count">total return ratio
-      <b>${fmt(bm.total_return_ratio,2)}</b>${bm.source?` · ${esc(bm.source)}`:''}</span>`:''}
+    <h2 style="margin:0">What you are measuring against</h2>
+    <span class="seg" id="nscope" role="group" aria-label="Benchmark scope">
+     <button type="button" data-sc="market" aria-pressed="${d.scope==='market'}">One market</button>
+     <button type="button" data-sc="sector" aria-pressed="${d.scope==='sector'}">Per sector</button>
+    </span>
    </div>
-   ${bm.ready?'':`<div class="banner">Steps 2, 5 and 6 compare a stock with the market,
-     and this dashboard does not know which market you mean or what it currently costs.
-     Fill in the index you measure against below — or set
-     <code>neff.benchmarks.${esc(d.market)}</code> in <code>config.json</code>.
-     Until then the three relative rules stay unjudged rather than guessing.</div>`}
-   <div class="nfg">
-    ${nfInput('bench','label','Index',bm.label,'the index you compare against',true)}
-    ${nfInput('bench','pe','P/E',nshow(bm.pe,false),'')}
-    ${nfInput('bench','yield','Yield %',nshow(bm.yield,true),'')}
-    ${nfInput('bench','growth','Growth %',nshow(bm.growth,true),'')}
-    ${nfInput('bench','asof','As of',bm.asof,'YYYY-MM-DD')}
-    <button type="button" class="act" data-nsave="">Save benchmark</button>
+   <p class="note">${d.scope==='market'
+     ? `<b>Neff's own comparison.</b> He measured relative P/E against the whole market
+        and deliberately bought out-of-favour <i>industries</i> — so comparing a bank
+        only with other banks would price away the very thing he was looking for.`
+     : `<b>Not Neff's comparison, and sometimes the more useful one.</b> Utilities and
+        banks structurally trade near 12x while software sits near 30x, so a single
+        market multiple marks every bank a buy and no software company ever. Judging
+        each holding against its own sector asks which is cheap <i>for what it is</i>.
+        A sector with no benchmark falls back to the market's, and the row says so.`}</p>
+   ${d.scope==='sector'&&!d.sectors.length?`<div class="banner">
+     <b>Nothing in this market is classified into a sector</b>, so there is no peer
+     group to measure anything against and every holding falls back to the market row
+     below. Map your holdings under <code>ticker_sectors</code> in
+     <code>config.json</code> — <code>python3 app/classify_cli.py</code> lists what is
+     unclassified — and the sectors appear here.</div>`:''}
+   ${bmPartial?`<div class="banner">A P/E and a yield are set, so the relative-P/E and
+     yield tests run. <b>The total return ratio does not</b> — it needs a growth rate
+     as well, and that is the one figure no public source publishes for an index.
+     Put your own in the Growth column, or take the median of your holdings with
+     <b>Pull</b>.</div>`:''}
+   ${bmReady?'':`<div class="banner">Steps 2, 5 and 6 compare a stock with something,
+     and this dashboard does not know which index you measure against or what it
+     currently costs. Fill one in below — <b>Pull</b> fetches a P/E and a yield from
+     any ETF that tracks it — or set <code>neff.benchmarks.${esc(d.market)}</code> in
+     <code>config.json</code>. Until then the three relative rules stay unjudged
+     rather than guessing.</div>`}
+   <div class="wrap"><table id="nbtab"><thead><tr>
+     <th class="txt">Cohort</th><th class="txt">Index</th><th class="txt">Proxy</th>
+     <th class="num">P/E</th><th class="num">Yield %</th><th class="num">Growth %</th>
+     <th class="txt">As of</th><th class="num">TRR</th><th></th>
+   </tr></thead><tbody>
+   ${cohorts.map(co=>benchRow(co,d)).join('')}
+   </tbody></table></div>
+   <div class="nfg" style="margin-top:12px">
+    <button type="button" class="act ghost" data-npull="*">Pull every proxy</button>
+    <button type="button" class="act" data-nsaveall="1">Save all</button>
+    <span class="lbl" id="npullnote">${esc(neffPullNote)}</span>
    </div>
-   <p class="note">Saved here, in the database, and it wins over
-    <code>config.json</code> — an index multiple moves every week, and a figure you can
-    only change by editing a file and restarting is a figure that goes quietly stale.
-    Nothing is shipped as a default: the right comparison for one portfolio is the
-    wrong one for another, and a number baked into this repo would be wrong for most
-    people on the day it was written.</p>
+   <p class="note"><b>Pull</b> reads the proxy's P/E and dividend yield — from this
+    database first, then from Yahoo. An index itself carries neither: Yahoo gives
+    <code>^GSPC</code> and <code>^NSEI</code> a price and nothing else, so name the ETF
+    that tracks it instead. <b>Growth is fetchable from nowhere</b> — no public source
+    publishes a forward earnings rate for an index — so it falls back to the median of
+    your own holdings in that cohort, which is a different thing and is marked
+    <span class="src">med</span> wherever it is used. Pulled figures go into the boxes
+    and are not saved until you say so. What you save here lives in the database and
+    wins over <code>config.json</code>, because an index multiple moves every week.</p>
   </div>
 
   <div class="card full">
@@ -1822,6 +1958,7 @@ function drawNeff(){
         aria-expanded="${open}">${esc(r.ticker)}</button>
         ${r.held?'':'<span class="src" data-tip="Not in your portfolio — you added it to the screen.">watch</span>'}
         ${r.caveats.length?`<span class="flag" data-tip="${esc(r.caveats.join(' · '))}">†</span>`:''}
+        ${r.benchmark_fallback?`<span class="flag" data-tip="No benchmark for ${esc(r.sector_label||'this sector')}, so the market's is standing in.">◦</span>`:''}
         ${r.name?`<div class="cname">${esc(r.name)}</div>`:''}</td>
       <td class="num">${i.price==null?'<span class="miss">—</span>':usd(i.price,2)}${nyours(r,'price')}</td>
       <td class="num">${i.eps==null?'<span class="miss">—</span>':usd(i.eps,2)}${nyours(r,'eps')}</td>
@@ -1835,7 +1972,14 @@ function drawNeff(){
      </tr>`+(open?`<tr class="det"><td colspan="10"><div class="detwrap">
        <div class="row" style="justify-content:space-between;align-items:baseline">
         <b>${esc(r.name||r.ticker)}</b>${neffVerdict(v)}</div>
-       ${neffSteps(r,bm,sym)}
+       <p class="note" style="margin-top:0">Measured against
+        <b>${esc(r.benchmark_label||(r.benchmark_key?r.benchmark_key.slice(1).toLowerCase():'the market'))}</b>${
+         r.benchmark_fallback?` — this sector has no benchmark of its own, so the
+         market's stands in. Give <b>${esc(r.sector_label||'it')}</b> one above and the
+         relative tests change.`:''}${
+         d.scope==='sector'&&!r.benchmark_fallback&&r.benchmark_key
+           ?' — its own sector, not the market.':''}</p>
+       ${neffSteps(r,d.benchmarks[r.benchmark_key]||bm,sym)}
        ${neffRules(r,nfmtOf)}
        ${r.caveats.length?`<p class="note">${r.caveats.map(x=>'† '+esc(x)).join('<br>')}</p>`:''}
        <p class="note">Where each figure came from —
@@ -1908,7 +2052,13 @@ function drawNeff(){
     const cl=e.target.closest('[data-nclear]');
     if(cl) return nfClear(cl.dataset.nclear);
   };
-  $('#nbench').onclick=e=>{ if(e.target.closest('[data-nsave]')) nfSave('','bench'); };
+  $('#nbench').onclick=e=>{
+    const sc=e.target.closest('[data-sc]');
+    if(sc) return sc.dataset.sc===d.scope?null:nfScope(sc.dataset.sc);
+    const pl=e.target.closest('[data-npull]'); if(pl) return nfPull(pl.dataset.npull);
+    const sv=e.target.closest('[data-nbsave]'); if(sv) return nfSaveBench(sv.dataset.nbsave);
+    if(e.target.closest('[data-nsaveall]')) return nfSaveBench('*');
+  };
   $('#ntoggle').onclick=()=>{ neffAdd=!neffAdd; drawNeff(); };
   if($('#naddgo')) $('#naddgo').onclick=nfAdd;
 }
