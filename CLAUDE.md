@@ -127,6 +127,12 @@ regenerates them on every start; if you need them sooner, run `python3 app/sync.
   point of use. Log runs to `token_ledger` with `source='claude_code'`.
 - Before any commit, run `python3 scripts/check_clean.py`. It refuses if personal data
   (database, raw broker JSON, exported CSVs, account numbers) would be committed.
+- Nothing outside `tools/` may import a third-party package; `scripts/check_stdlib.py`
+  parses every file and fails the build on one. A dependency belongs in `tools/`, reached
+  as a subprocess — `app/yahoo_valuations.py` holds its worker's source as a string and
+  runs it in the TradingAgents venv, which is why that string says `import yfinance`
+  while the module itself imports only the stdlib. Do not "fix" such a string to please a
+  text search; the gate reads imports, not text.
 - If the broker MCP tools are not in the tool list, the session predates the OAuth
   handshake. Tell the user to restart Claude Code. Do not curl the endpoint — it returns
   `authentication required` for any unauthenticated call and proves nothing.

@@ -386,6 +386,7 @@ python3 app/valuation.py [us|in]  # every holding valued four ways
 python3 app/neff.py [us|in]       # the Neff screen, in the terminal
 python3 app/restore_cli.py        # same as ./run.sh --restore
 python3 scripts/check_clean.py    # refuse-to-commit-personal-data check
+python3 scripts/check_stdlib.py   # nothing outside tools/ imports a dependency
 python3 test_xirr.py              # 16 solver tests
 ```
 
