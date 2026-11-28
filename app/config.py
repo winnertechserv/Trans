@@ -32,7 +32,14 @@ def _req(path, hint):
             f"  cp config.example.json config.json  and set it.\n  {hint}")
     return cur
 
-def account_number():        return _req("broker.account_number", "Your Robinhood account number.")
+def account_number():
+    """The primary broker's account number, for integrations that need one.
+
+    Only read by broker integrations that require it. A CSV or JSON import
+    never touches this, so a clone that imports files needs no `broker` block.
+    """
+    return _req("broker.account_number",
+                "Your account number at the broker you sync from.")
 def crypto_account_number():
     try: return _req("broker.crypto_account_number", "")
     except ConfigError: return account_number()
@@ -57,6 +64,36 @@ def splits():
         if clean:
             out[str(k).upper()] = sorted(clean, key=lambda e: e["date"])
     return out
+
+
+def unmatched_ok():
+    """{ticker: reason} — holdings whose purchase rows are known not to exist.
+
+    Shares allotted in a fund's NFO, bought in the primary market, or otherwise never
+    written to the broker's equity tradebook. The FIFO invariant in
+    scripts/check_clean.py fails on every other shortfall, because that is what an
+    absent split looks like. Each entry is a claim someone checked, so it carries the
+    reason with it; an empty reason is still an entry, but a useless one.
+    """
+    return {str(k).upper(): str(v)
+            for k, v in (load().get("unmatched_ok") or {}).items()}
+
+
+def valuation():
+    """The intrinsic-value dials: discount rate, terminal growth, window, caps.
+
+    Deliberately config and not code. An intrinsic value is an argument about
+    assumptions, and whose assumptions they are matters — a 10% hurdle is a default, not
+    a fact about the world. `growth` holds per-ticker overrides, for the cases where
+    three fiscal years of filings say something the next ten will not.
+
+    app/valuation.py layers this over its own defaults and shows the merged set beside
+    every figure, so a number on screen can always be traced back to the dials behind
+    it. Returned raw: the module validates, because one bad dial should fall back to its
+    default rather than take the dashboard down.
+    """
+    v = load().get("valuation")
+    return dict(v) if isinstance(v, dict) else {}
 
 
 def ticker_aliases():

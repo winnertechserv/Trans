@@ -20,14 +20,13 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
+      # Was a grep for five known package names, which was wrong in both directions: it
+      # missed any dependency nobody had listed, and it read `import yfinance` inside a
+      # string — worker source that runs in the TradingAgents venv, which is exactly
+      # where that dependency belongs — as if it were a statement. The gate parses the
+      # files now, so it answers the question it was always asking. tests/ cover it.
       - name: No third-party imports outside tools/
-        run: |
-          if grep -rnE "^\s*(import|from)\s+(yfinance|langchain|tradingagents|pandas|requests|numpy)" \
-               app/ *.py scripts/ samples/ 2>/dev/null; then
-            echo "::error::app/ and the root must be standard-library only"
-            exit 1
-          fi
-          echo "clean"
+        run: python scripts/check_stdlib.py
 
       - name: Compile everything
         run: python -m py_compile app/*.py *.py scripts/*.py samples/*.py tools/*.py
@@ -78,7 +77,9 @@ jobs:
                    "/api/overview?market=in" "/api/fundamentals?market=us" \
                    "/api/allocation?market=us" "/api/contributions?market=us" \
                    "/api/trades/AAPL?market=us" "/api/analysis/DEMOPOW" \
-                   "/api/health?market=us" "/api/costs"; do
+                   "/api/health?market=us" "/api/costs" \
+                   "/api/valuation?market=us" "/api/neff?market=us" \
+                   "/api/neff?market=in"; do
             code=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:8791$p")
             printf "%-38s %s\n" "$p" "$code"
             [ "$code" = "200" ] || fail=1
@@ -93,6 +94,11 @@ jobs:
             curl -sf http://127.0.0.1:8792/api/markets >/dev/null && break
             sleep 0.5
           done
-          code=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:8792/api/overview?market=us")
-          echo "empty-database overview: $code"
-          [ "$code" = "200" ]
+          fail=0
+          for p in "/api/overview?market=us" "/api/valuation?market=us" \
+                   "/api/neff?market=us" "/api/neff?market=in"; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:8792$p")
+            printf "%-34s %s\n" "$p" "$code"
+            [ "$code" = "200" ] || fail=1
+          done
+          exit $fail

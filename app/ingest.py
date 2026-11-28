@@ -5,7 +5,7 @@ Two entry points:
   inbox      - ingest any envelope JSON dropped into sync/inbox/ by Claude Code
 """
 # SPDX-License-Identifier: Apache-2.0
-import json, os, sys, glob, csv, re, collections, datetime as dt
+import json, os, sys, glob, csv, re, hashlib, collections, datetime as dt
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import db as D
 import markets as MK
@@ -362,35 +362,144 @@ def _asset_of(ticker, explicit=None):
         pass
     return "equity"
 
-def upsert_positions(c, rows, asof=None, broker="robinhood"):
+def currency_of(broker, explicit=None):
+    """The currency a broker's rows are denominated in.
+
+    Resolved registry-first rather than guessed from the name. This used to read
+    `"USD" if broker == "robinhood" else "INR"`, which quietly meant that any broker
+    the author had not heard of reported in rupees — fine for two known integrations,
+    wrong for the first person to import their own.
+    """
+    if explicit:
+        return str(explicit).upper()
+    try:
+        import brokers as B, markets as MK
+        mk = B.get(broker).get("market")
+        if mk:
+            return MK.get(mk)["currency"]
+    except Exception:
+        pass
+    return "USD"
+
+
+def upsert_positions(c, rows, asof=None, broker=None, currency=None):
     """Replace one broker's positions. A snapshot is authoritative for its own broker
     only — it says nothing about the others.
 
-    This used to `DELETE FROM positions` outright, which was right when Robinhood was the
-    only source and became silent data loss the moment a second market existed: a US sync
-    deleted every Zerodha and Paytm holding, and nothing complained because the US numbers
-    it was checked against were perfectly correct.
+    This used to `DELETE FROM positions` outright, which was right when there was one
+    source and became silent data loss the moment a second market existed: a sync for
+    one market deleted every holding of the other, and nothing complained because the
+    numbers it was checked against were perfectly correct.
+
+    `broker` is required in the envelope. It used to default, which meant a payload that
+    forgot to say would delete someone else's holdings and replace them with its own.
     """
+    if not broker:
+        raise ValueError("positions envelope must name its broker")
     asof = asof or dt.date.today().isoformat()
+    cur = currency_of(broker, currency)
     c.execute("DELETE FROM positions WHERE broker=?", (broker,))
     for r in rows:
-        c.execute("INSERT INTO positions(ticker,quantity,price,asset,asof,broker,currency)"
-                  " VALUES(?,?,?,?,?,?,?)",
+        c.execute("INSERT INTO positions(ticker,quantity,price,asset,asof,broker,"
+                  "currency,exchange,avg_cost) VALUES(?,?,?,?,?,?,?,?,?)",
                   (r["ticker"], float(r["quantity"]), float(r["price"]),
-                   _asset_of(r["ticker"], r.get("asset")), asof, broker,
-                   "USD" if broker == "robinhood" else "INR"))
+                   _asset_of(r["ticker"], r.get("asset")), r.get("asof") or asof, broker,
+                   currency_of(broker, r.get("currency") or cur), r.get("exchange"),
+                   float(r["avg_cost"]) if r.get("avg_cost") is not None else None))
     return len(rows)
 
-def upsert_fundamentals(c, rows, asof=None):
+
+# What a transaction row may say. Everything outside this is ignored rather than
+# silently written somewhere unexpected.
+TX_TYPES = ("buy", "sell", "dividend")
+
+
+def upsert_transactions(c, rows, broker=None, currency=None):
+    """The broker-neutral way in: a list of trades, from anywhere.
+
+    Every other handler in this module is shaped like one provider's API response.
+    This one is shaped like the table, so a user whose broker has no integration — no
+    MCP, no API, nothing but a CSV they downloaded — has a first-class route in rather
+    than a reason to go away. `app/import_csv.py` produces exactly this.
+
+    Each row: date, ticker, type (buy/sell/dividend), and then quantity and price, or
+    amount for a dividend. `id` is optional and becomes the dedupe key; without one a
+    key is derived from the row's own contents, so re-importing an overlapping export
+    adds nothing. Deliberately derived from the values rather than from a row number:
+    exports are commonly re-downloaded with a different date range, and a positional
+    key would duplicate every row the second time.
+    """
+    # Checked once, before anything is written. Left to the per-row handler below it
+    # became "every row skipped", which reads as an empty file rather than as a
+    # payload that forgot to say where it came from.
+    if not broker and not all(r.get("broker") for r in rows):
+        raise ValueError("transactions envelope must name its broker")
+    n, skipped = 0, []
+    for i, r in enumerate(rows):
+        try:
+            typ = str(r.get("type") or "").strip().lower()
+            if typ in ("b", "buy", "bought", "purchase"):
+                typ = "buy"
+            elif typ in ("s", "sell", "sold", "sale"):
+                typ = "sell"
+            elif typ in ("div", "dividend"):
+                typ = "dividend"
+            if typ not in TX_TYPES:
+                skipped.append(f"row {i + 1}: unknown type {r.get('type')!r}")
+                continue
+            date = str(r["date"])[:10]
+            dt.date.fromisoformat(date)              # refuse an unparseable date now
+            ticker = str(r["ticker"]).strip().upper()
+            if not ticker:
+                raise ValueError("blank ticker")
+            qty = float(r["quantity"]) if r.get("quantity") is not None else None
+            px = float(r["price"]) if r.get("price") is not None else None
+            fees = float(r.get("fees") or 0.0)
+            amt = r.get("amount")
+            if amt is None and qty is not None and px is not None:
+                # Sign convention matches the rest of the table: money out is negative.
+                amt = (-qty * px - fees) if typ == "buy" else (qty * px - fees)
+            amt = float(amt) if amt is not None else None
+            bk = str(r.get("broker") or broker or "").strip().lower()
+            if not bk:
+                raise ValueError("no broker given, on the row or the envelope")
+            oid = str(r.get("id") or "").strip() or "csv:" + hashlib.sha1(
+                "|".join(str(x) for x in (bk, date, ticker, typ, qty, px, amt)
+                         ).encode()).hexdigest()[:20]
+            n += _ins2(c, oid, date, ticker, typ, qty, px, amt, fees,
+                       _asset_of(ticker, r.get("asset")), r.get("agent") or "user",
+                       bk, currency_of(bk, r.get("currency") or currency))
+        except (KeyError, TypeError, ValueError) as e:
+            skipped.append(f"row {i + 1}: {e}")
+    if skipped:
+        _log(c, "transactions", "warn", n,
+             f"{len(skipped)} row(s) skipped: " + "; ".join(skipped[:5]))
+    return n
+
+def upsert_fundamentals(c, rows, asof=None, source=None):
+    """Write metric rows. `source` says where the figures came from.
+
+    Provenance matters here in a way it does not for an order: the same metric can
+    arrive from a filing or from a data vendor's normalised version of that filing, and
+    the two are not interchangeable. A row carries its own `source` if it has one,
+    otherwise the envelope's. Neither means unknown, and unknown is stored as unknown —
+    the one thing not to do is let a missing label default to the stricter source.
+    """
     asof = asof or dt.date.today().isoformat()
     n = 0
     for r in rows:
         v = r.get("value"); tv = r.get("text_value")
         try: v = float(v) if v is not None else None
         except (TypeError, ValueError): tv, v = str(v), None
-        c.execute("INSERT INTO fundamentals(ticker,asof,metric,value,text_value) VALUES(?,?,?,?,?)"
+        src = r.get("source") or source
+        c.execute("INSERT INTO fundamentals(ticker,asof,metric,value,text_value,source)"
+                  " VALUES(?,?,?,?,?,?)"
                   " ON CONFLICT(ticker,asof,metric) DO UPDATE SET value=excluded.value,"
-                  " text_value=excluded.text_value", (r["ticker"], r.get("asof", asof), r["metric"], v, tv))
+                  " text_value=excluded.text_value,"
+                  # An overwrite that cannot say where it came from must not inherit the
+                  # label of the figure it replaced.
+                  " source=excluded.source",
+                  (r["ticker"], r.get("asof", asof), r["metric"], v, tv, src))
         n += 1
     return n
 
@@ -447,12 +556,25 @@ HANDLERS = {
     "orders_equity": upsert_equity_orders, "orders_crypto": upsert_crypto_orders,
     "kite_holdings": upsert_kite_holdings, "kite_mf_holdings": upsert_kite_mf_holdings,
     "kite_trades": upsert_kite_trades,
-    "positions": upsert_positions, "fundamentals": upsert_fundamentals, "quotes": upsert_quotes,
+    "positions": upsert_positions, "fundamentals": upsert_fundamentals,
+    "quotes": upsert_quotes, "transactions": upsert_transactions,
 }
 
 def ingest_envelope(c, env):
     kind = env.get("kind")
     if kind not in HANDLERS: raise ValueError(f"unknown kind: {kind}")
+    # Fundamentals are the one kind whose origin is not implied by the kind itself:
+    # the same six cash-flow lines come from SEC filing facts or from Yahoo depending
+    # on who wrote the envelope, so the envelope says which rather than the reader
+    # guessing from the market.
+    if kind == "fundamentals":
+        return upsert_fundamentals(c, env["data"], source=env.get("source"))
+    # The two broker-neutral kinds carry their own broker and currency, because nothing
+    # about the payload implies them. Guessing from the market would be wrong for the
+    # user whose broker this app has never heard of, which is the case they exist for.
+    if kind in ("positions", "transactions"):
+        return HANDLERS[kind](c, env["data"], broker=env.get("broker"),
+                              currency=env.get("currency"))
     return HANDLERS[kind](c, env["data"])
 
 def run_inbox(c):

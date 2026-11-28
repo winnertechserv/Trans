@@ -1,9 +1,11 @@
 {
-  "_comment": "Copy to config.json (gitignored) and fill in. drive_backup_dir is optional \u2014 a Google Drive folder is auto-detected on macOS and Linux and snapshots go to <drive root>/trans.",
+  "_comment": "Copy to config.json (gitignored) and fill in. Only the blocks you use are needed: a CSV import needs none of it. drive_backup_dir is optional — a Google Drive folder is auto-detected on macOS and Linux and snapshots go to <drive root>/trans.",
   "broker": {
     "account_number": "REPLACE_ME",
     "crypto_account_number": "REPLACE_ME"
   },
+  "_brokers_note": "Optional, and empty by default like the blocks below it. Register any broker you import from, including ones this app ships no integration for, e.g. \"fidelity\": {\"label\": \"Fidelity\", \"market\": \"us\", \"history\": \"file\"}. 'market' puts its holdings under a market tab (us|in); 'history' is live if a sync fetches its trades, file if they arrive as an export, none if there are none. Importing works without an entry here — see docs/IMPORTING.md.",
+  "brokers": {},
   "drive_backup_dir": "/Users/you/Library/CloudStorage/GoogleDrive-you@gmail.com/My Drive/trans",
   "backup": {
     "keep_daily": 30,
@@ -51,20 +53,54 @@
       "models": [
         {
           "id": "claude-haiku-4-5-20251001",
-          "label": "Haiku 4.5 \u2014 cheapest, good for testing"
+          "label": "Haiku 4.5 — cheapest, good for testing"
         },
         {
           "id": "claude-sonnet-5",
-          "label": "Sonnet 5 \u2014 balanced"
+          "label": "Sonnet 5 — balanced"
         },
         {
           "id": "claude-opus-5",
-          "label": "Opus 5 \u2014 most capable, most expensive"
+          "label": "Opus 5 — most capable, most expensive"
         }
       ]
     }
   },
   "ticker_aliases": {},
   "demergers": {},
-  "splits": {}
+  "splits": {},
+  "_valuation_note": "Intrinsic value dials, read by app/valuation.py. All optional — the defaults below are what it uses if this block is absent. discount_rate is your hurdle, terminal_growth the perpetuity rate after the projection window (it must stay below the hurdle), growth_cap bounds how far a short CAGR may be extrapolated in either direction, and growth holds per-ticker overrides. maintenance_capex decides what gets subtracted from operating cash flow to reach owner earnings: \"total\" (all capex, conservative), \"depreciation\" (depreciation stands in, so capex above it counts as growth investment) or \"lesser\" (the smaller of the two). It is the single biggest lever over every figure — the same filings can differ by multiples between bases.",
+  "valuation": {
+    "discount_rate": 0.1,
+    "terminal_growth": 0.025,
+    "years": 10,
+    "growth_cap": 0.15,
+    "margin_of_safety": 0.25,
+    "maintenance_capex": "total",
+    "growth": {
+      "EXAMPLE": 0.06
+    }
+  },
+  "_neff_note": "John Neff's low-P/E screen, read by app/neff.py. Every dial is optional and the values below are the defaults. benchmarks is the one thing with no default: steps 2, 5 and 6 compare a stock with something, and nothing shipped can know which index you measure against or what it currently costs. Give each market a pe, a yield and a growth rate as fractions, or set them on the Neff screen, where they are saved in the database and win over this file. `proxy` names an ETF the screen can read a live P/E and yield from — an index itself carries neither, so name the fund that tracks it, not ^GSPC. Growth is fetchable from nowhere and has to be yours. `scope` is \"market\" (Neff's own comparison, the default) or \"sector\", which judges each holding against its own sector from the `sectors` block; a sector with no benchmark falls back to the market's. min_roe is not Neff's — set it to null to drop that rule. growth_cap bounds a growth rate the screen derived for itself from past filings; a rate you type is never capped.",
+  "neff": {
+    "scope": "market",
+    "pe_floor": 5,
+    "rel_pe_low": 0.4,
+    "rel_pe_high": 0.6,
+    "min_growth": 0.07,
+    "max_growth": 0.2,
+    "trr_multiple": 2,
+    "min_roe": 0.15,
+    "growth_cap": 0.25,
+    "benchmarks": {
+      "us": {
+        "label": "the index you compare against",
+        "proxy": "AN_ETF_THAT_TRACKS_IT",
+        "pe": null, "yield": null, "growth": null, "asof": null,
+        "sectors": {
+          "software": {"label": "a sector index", "proxy": "A_SECTOR_ETF", "pe": null, "yield": null, "growth": null}
+        }
+      }
+    }
+  }
 }

@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-"""Refuse to commit personal data. Run before every commit.
+"""Refuse to commit personal data, or a portfolio that does not add up. Run before
+every commit.
 
-Checks the files git would actually track — not the working tree — so anything
-correctly ignored is invisible here.
+The privacy half checks the files git would actually track — not the working tree — so
+anything correctly ignored is invisible here.
+
+The integrity half checks the database, which is never committed, and is here for the
+same reason: a commit is the last moment anyone looks. A sale FIFO cannot match against
+any purchase is dropped from booked profit and from XIRR without a word, so it has to
+be something that stops you rather than something you notice later.
 """
 import subprocess, sys, os, json, re
 
@@ -49,6 +55,37 @@ def holdings():
     if not os.path.exists(p): return set()
     return {t.upper() for t in (json.load(open(p)).get("ticker_sectors") or {})}
 
+def fifo():
+    """Sales no purchase can account for — the fingerprint of a missing corporate action.
+
+    Returns (list of complaint lines, note). Absent database is not a failure: a fresh
+    clone has none, and neither does CI.
+    """
+    sys.path.insert(0, os.path.join(ROOT, "app"))
+    try:
+        import db as D, config as CFG, splits as S
+    except Exception as exc:                       # a broken import must not pass silently
+        return [f"  could not load the portfolio modules to check FIFO: {exc}"], None
+    if not os.path.exists(D.DB_PATH):
+        return [], "no database here, so nothing to replay"
+    c = D.connect()
+    try:
+        short = S.shortfalls(c)
+    finally:
+        c.close()
+    allowed = CFG.unmatched_ok()
+    out, waived = [], 0
+    for t, qty in sorted(short.items()):
+        if t.upper() in allowed:
+            waived += 1
+            continue
+        out.append(f"  {t}  <- {qty:g} share(s) sold that no purchase accounts for;"
+                   " run `python3 app/splits.py`")
+    n = len(short) - waived
+    note = (f"{len(short) - n} acknowledged shortfall(s) waived" if waived else None)
+    return out, note
+
+
 def main():
     files, bad = tracked(), []
     for f in files:
@@ -87,6 +124,17 @@ def main():
         return 1
     print(f"clean — {len(files)} files safe to commit"
           + (f"; {len(sec)} account number(s) checked for" if sec else ""))
+
+    broken, note = fifo()
+    if broken:
+        print("\nREFUSING: a holding's sales cannot be matched to any purchase:\n"
+              + "\n".join(broken))
+        print("\nThat is what an unrecorded split, bonus or ADR ratio change looks like."
+              "\nAdd the confirmed ratio to `splits` in config.json, or, if the shares"
+              "\ngenuinely have no purchase row, say so in `unmatched_ok` with a reason.")
+        return 1
+    print("FIFO replay clean — every sale matches a purchase"
+          + (f" ({note})" if note else ""))
     return 0
 
 if __name__ == "__main__":

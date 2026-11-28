@@ -21,9 +21,12 @@ INBOX = os.path.join(ROOT, "sync", "inbox")
 def ACCOUNT(): return CFG.account_number()
 
 ENVELOPE_DOC = """Envelope format written to sync/inbox/<name>.json:
-  {"kind": "<orders_equity|orders_crypto|positions|fundamentals|quotes>",
+  {"kind": "<orders_equity|orders_crypto|positions|transactions|fundamentals|quotes>",
    "fetched_at": "<ISO8601>",
+   "broker": "<key>",        # required for positions and transactions
    "data": [ ...raw MCP records, or {ticker,metric,value} for fundamentals... ]}
+`transactions` is the broker-neutral kind — [{date,ticker,type,quantity,price}] — and
+is what app/import_csv.py produces for a broker with no integration.
 Records are deduped on order_id, so overlapping fetches are safe."""
 
 def cursor(c, market=None):
@@ -72,7 +75,10 @@ def daily_prompt(c, market=None):
 Write each result to {INBOX}/ as its own file using this envelope:
 {{"kind":"orders_equity"|"orders_crypto"|"positions"|"quotes","fetched_at":"<ISO>","data":[...]}}
  - orders_*: the raw order objects exactly as returned.
- - positions: [{{"ticker","quantity","price"}}] with price from the quote (mark for crypto).
+ - positions: [{{"ticker","quantity","price"}}] with price from the quote (mark for
+   crypto). This envelope MUST also carry "broker":"{MK.broker_of(market or MK.DEFAULT)}" at the top level — it
+   replaces that broker's whole snapshot, and one that cannot say whose it is would
+   wipe another broker's holdings.
  - quotes:    [{{"ticker","price","prev_close"}}].
 
 Then run: python3 {ROOT}/app/ingest.py inbox
@@ -124,6 +130,109 @@ Write to {INBOX}/fundamentals.json as:
 Values as plain numbers; ratios as decimals (0.73 not "73%").
 
 Then run: python3 {ROOT}/app/ingest.py inbox"""
+
+
+def yahoo_valuations_prompt(c):
+    """Indian holdings. A command, not a prompt.
+
+    The US side has to be a prompt because only a Claude Code session can reach the
+    broker MCP. India does not: yfinance runs locally in the TradingAgents venv, so the
+    whole pull is a script, and a script maps six statement lines across five fiscal
+    years the same way every time. Asking a model to transcribe a cash flow statement
+    that it could instead execute would be the worse engineering.
+    """
+    import markets as MKX
+    br = MKX.brokers_of("in")
+    n = c.execute("SELECT COUNT(DISTINCT ticker) FROM positions WHERE broker IN ("
+                  + ",".join("?" * len(br)) + ") AND COALESCE(asset,'equity')='equity'",
+                  br).fetchone()[0]
+    vp = (CFG.tradingagents() or {}).get("venv_python") or "(not configured)"
+    return f"""Refresh the intrinsic-value inputs for my {n} Indian equity holdings.
+
+Unlike the US side this needs no prompting — just run it:
+
+  python3 {ROOT}/app/yahoo_valuations.py
+
+It reads each holding's cash flow and income statements from Yahoo through yfinance,
+which lives in the TradingAgents virtualenv ({vp}) because this repo is stdlib-only. It
+takes operating cash flow, capital expenditure, depreciation and amortisation, pre-tax
+income, diluted EPS and the diluted share count for every fiscal year Yahoo carries —
+usually five — writes them to {INBOX}/valuation_inputs_in.json keyed on the period
+end date, and ingests them. `--dry-run` fetches and reports without writing; naming
+tickers limits it to those.
+
+Then: python3 {ROOT}/app/valuation.py in
+
+Two caveats worth repeating to me when you report back. Yahoo's statements are
+normalised by a vendor rather than read off the filing, so they are a step further from
+source than the SEC facts the US side uses. And a line Yahoo does not carry is left out
+rather than zeroed — the holdings that come back short of six lines will withhold
+whichever formula needed the missing one, and that is the correct outcome."""
+
+
+def valuations_prompt(c, market=None):
+    """The six cash-flow figures app/valuation.py needs, three fiscal years deep.
+
+    Kept apart from the fundamentals prompt because these are a different kind of pull:
+    per-fiscal-year, from the cash flow statement rather than a ratio feed, and keyed on
+    the period end date so the series itself yields a growth rate. Filers tag the same
+    line differently — capex is PaymentsToAcquirePropertyPlantAndEquipment for some and
+    PaymentsToAcquireProductiveAssets for others, D&A has four common spellings — so the
+    prompt names the synonyms instead of letting a silent miss look like a company that
+    spends nothing.
+    """
+    market = market or MK.DEFAULT
+    if market == "in":
+        return yahoo_valuations_prompt(c)
+    import sectors as S
+    held = [t for t, _e, _a in _holdings(c, "us")
+            if S.sector_of(t) != "crypto" and not S.sector_of(t).endswith("_etf")]
+    return f"""Refresh the intrinsic-value inputs for my US holdings. Free, no Anthropic API.
+
+Holdings in scope: {", ".join(held) or "none"}
+Funds, commodity trusts and crypto are out of scope — they have no owner earnings.
+
+For each, get_sec_filing_index(symbol, form_type=["10-K","20-F"], since="2025-06-01"),
+take the newest filing_id, then get_sec_filing_facts on it. One 10-K carries about three
+fiscal years, which is all that is needed — the growth rate comes from that series.
+
+Concepts, with the synonyms filers actually use. Request the whole group; a concept that
+comes back absent simply is not tagged in that filing, and the next name in the group
+usually is:
+  operating cash flow  NetCashProvidedByUsedInOperatingActivities
+  capex                PaymentsToAcquirePropertyPlantAndEquipment,
+                       PaymentsToAcquireProductiveAssets
+  pre-tax income       IncomeLossFromContinuingOperationsBeforeIncomeTaxes
+                       ExtraordinaryItemsNoncontrollingInterest
+  D&A                  DepreciationDepletionAndAmortization, DepreciationAndAmortization,
+                       DepreciationAmortizationAndOther, DepreciationAmortizationAnd
+                       AccretionNet, or Depreciation + AmortizationOfIntangibleAssets
+  diluted EPS          EarningsPerShareDiluted
+  diluted shares       WeightedAverageNumberOfDilutedSharesOutstanding
+
+Take ONLY rows whose `axises` is empty — those are the consolidated totals. Everything
+else is a segment or a reconciling item, and summing them double counts.
+
+Write to {INBOX}/valuation_inputs.json, one row per ticker per fiscal year, with `asof`
+set to that period's END date (the fact's end_date, not today):
+{{"kind":"fundamentals","source":"sec","fetched_at":"<ISO>","data":[
+  {{"ticker":"MSFT","asof":"2026-06-30","metric":"operating_cash_flow","value":182935000000}},
+  {{"ticker":"MSFT","asof":"2026-06-30","metric":"capex","value":115948000000}}, ...]}}
+`"source":"sec"` on the envelope is not optional — it is what lets the Intrinsic
+value tab tell a figure read off a filing from one a vendor normalised, and an
+unlabelled envelope is stored as unrecorded rather than assumed to be a filing.
+
+Metric names exactly: operating_cash_flow, capex, pretax_income,
+depreciation_amortisation, eps_diluted, shares_diluted. Absolute currency units, not
+millions. Leave out anything the filing does not tag — valuation.py withholds the
+affected formula and says which input is missing, which is better than a zero.
+
+Then run: python3 {ROOT}/app/ingest.py inbox
+Report which tickers gained figures and which concepts were not tagged anywhere.
+A holding whose filing is missing from the index, carries no XBRL facts, or is a 20-F
+the index does not hold is not a failure to work around here — say which, and offer
+`python3 {ROOT}/app/yahoo_valuations.py us --gaps`, which fills only holdings with no
+figures at all and stamps them as Yahoo-sourced on the row."""
 
 
 def in_fundamentals_prompt(c):
@@ -239,7 +348,8 @@ def bootstrap_prompt(c, market=None):
 Write each result into {INBOX}/ as its own envelope file:
 {{"kind":"orders_equity"|"orders_crypto"|"positions"|"quotes","fetched_at":"<ISO>","data":[...]}}
  - orders_*: raw order objects exactly as returned.
- - positions: [{{"ticker","quantity","price"}}] (price = current mark).
+ - positions: [{{"ticker","quantity","price"}}] (price = current mark), plus
+   "broker":"{MK.broker_of(market or MK.DEFAULT)}" at the top level of that envelope.
  - quotes:    [{{"ticker","price","prev_close"}}].
 
 Then run: python3 {ROOT}/app/ingest.py inbox
@@ -272,6 +382,7 @@ def write_prompt_files(c):
     out = {}
     for mkey in ("us", "in"):
         for name, fn in (("daily", daily_prompt), ("fundamentals", fundamentals_prompt),
+                         ("valuations", valuations_prompt),
                          ("bootstrap", bootstrap_prompt)):
             try:
                 txt = fn(c, market=mkey)

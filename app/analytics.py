@@ -756,6 +756,31 @@ def costs(c):
     return {"entries": rows, "total_cost": round(tot["s"], 6),
             "total_input": tot["i"], "total_output": tot["o"], "by_source": by_src}
 
+def _history_per_broker(c, br):
+    """Per broker: the newest trade on file, how old it is, and whether a sync can help.
+
+    The distinction this exists to draw: where a broker's orders are fetched live, a gap
+    in its history means the sync has not run. Where history arrives as an export, a gap
+    means either that nothing was traded or that nothing has been exported since — and
+    no amount of syncing will tell you which. Telling someone to run a sync for the
+    second case sends them to a dead end.
+
+    Which broker is which comes from the registry, so this says nothing about any
+    particular broker and a user's own registered one is described on the same terms.
+    """
+    import brokers as B
+    today = dt.date.today()
+    out = []
+    for b in br:
+        d = c.execute("SELECT MAX(date) d FROM transactions WHERE broker=?",
+                      (b,)).fetchone()["d"]
+        rec = B.get(b)
+        out.append({"broker": b, "label": rec["label"], "last_date": d,
+                    "days": (today - dt.date.fromisoformat(d)).days if d else None,
+                    "live": rec.get("history") == B.LIVE, "how": rec.get("how")})
+    return sorted(out, key=lambda x: (x["days"] is None, -(x["days"] or 0)))
+
+
 def health(c, market=None):
     br = _brokers(market)
     last = c.execute("SELECT * FROM sync_runs ORDER BY id DESC LIMIT 10").fetchone()
@@ -765,8 +790,25 @@ def health(c, market=None):
     stale = (dt.date.today() - dt.date.fromisoformat(maxd)).days if maxd else None
     pa = price_asof(c, market)
     worst = max((x["days"] for x in pa if x["days"] is not None), default=None)
+    # When the data was last FETCHED, which is the only thing "run a sync" can change.
+    # The date of the last trade answers a different question — how long since you
+    # traded — and a quiet month in a market is not a stale database.
+    fetched = c.execute("SELECT MAX(asof) d FROM positions" + _bw(br), br).fetchone()["d"]
+    newest_q = c.execute("SELECT MAX(date) d FROM quotes").fetchone()["d"]
+    if newest_q and (not fetched or newest_q > fetched):
+        fetched = newest_q
+    fetch_stale = ((dt.date.today() - dt.date.fromisoformat(fetched)).days
+                   if fetched else None)
+    hist = _history_per_broker(c, br)
     return {"last_transaction_date": maxd, "days_stale": stale, "runs": runs,
             "prices": pa, "price_days_stale": worst,
+            "fetched_asof": fetched, "fetch_days_stale": fetch_stale,
+            "history": hist,
+            # Only brokers a sync cannot backfill, and only when they are actually
+            # behind the rest of the market's data.
+            "history_needs_file": [h for h in hist if not h["live"] and h["days"]
+                                   and fetch_stale is not None
+                                   and h["days"] > fetch_stale + 2],
             "n_transactions": c.execute("SELECT COUNT(*) n FROM transactions"
                 + _bw(br), br).fetchone()["n"],
             "n_positions": c.execute("SELECT COUNT(*) n FROM positions"

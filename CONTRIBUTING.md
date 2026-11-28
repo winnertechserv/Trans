@@ -43,6 +43,7 @@ tests" and "here is what they said" are different claims.
 ```bash
 python3 run_tests.py                                        # every test
 python3 scripts/check_clean.py                              # must say "clean"
+python3 scripts/check_stdlib.py                             # nothing but the stdlib
 python3 -m py_compile app/*.py *.py scripts/*.py samples/*.py tools/*.py
 ```
 

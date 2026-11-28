@@ -34,12 +34,24 @@ def broker_of(key):
 def brokers_of(key):
     """Every broker whose holdings belong to this market.
 
-    A country is not one broker: Indian mutual funds sit at Paytm while the demat is at
-    Zerodha, and both are rupees in the same portfolio. Reads span all of them; sync
-    prompts still target one, since each broker is fetched its own way.
+    A country is not one broker: one user's funds sit at a second provider while the
+    demat is at the first, and both are the same currency in the same portfolio. Reads
+    span all of them; sync prompts still target one, since each broker is fetched its
+    own way.
+
+    The list comes from the broker registry rather than from this file, so a user who
+    adds their own broker under `brokers` in config.json gets it counted in the right
+    market without editing code. The built-in names stay as the floor: a registry that
+    somehow came back empty should not silently hide a user's holdings.
     """
     m = get(key)
-    return list(m.get("brokers") or [m["broker"]])
+    base = list(m.get("brokers") or [m["broker"]])
+    try:
+        import brokers as B
+        extra = [b for b in B.of_market(m["key"]) if b not in base]
+    except Exception:
+        extra = []
+    return base + extra
 
 
 def all_markets():
@@ -89,6 +101,7 @@ RENAMES = {
     "SETFGOLD": "SBIGETS",       # SBI Gold ETF, symbol changed; 1:100 split
     "PHILIPCARB": "PCBL",        # Phillips Carbon Black -> PCBL (2023); split
     "MOTHERSUMI": "MOTHERSON",   # Motherson Sumi -> Samvardhana Motherson; bonus
+    "MINDAIND": "UNOMINDA",      # Minda Industries -> UNO Minda (2022); 1:1 bonus
 }
 
 

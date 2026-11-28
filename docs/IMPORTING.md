@@ -1,8 +1,21 @@
 # Importing your data
 
-Trans reads from three brokers by two different routes. Which route you get is decided by
-the broker, not by preference: some expose an API that Claude Code can call, and some only
-let you download a file.
+Trans is broker-neutral. It ships integrations for a few brokers because somebody had to
+be first, but **the main road in is a CSV**, and a broker nobody has written an
+integration for is a first-class case rather than an unsupported one.
+
+Three routes, in the order most people will use them:
+
+| Route | Needs | What you get |
+|---|---|---|
+| **CSV import** | a transaction export from your broker — any broker | Cost basis, realised profit, dividends, XIRR |
+| **JSON envelope** | anything that can write a file | The same, plus current holdings and prices |
+| **Broker integration** | an MCP connection for that specific broker | The same, fetched automatically, no files |
+
+Everything lands in the same two tables — `transactions` and `positions` — so once
+imported there is no difference in how it is analysed, and no difference on screen.
+
+Integrations that ship today:
 
 | Broker | Market | Route | What it gives | What it cannot give |
 |---|---|---|---|---|
@@ -10,8 +23,115 @@ let you download a file.
 | **Zerodha (Kite)** | India | MCP (live) + file | Holdings, mutual funds, today's trades — plus full history from a tradebook export | Dividends; order history older than today |
 | **Paytm Money** | India | file only | Mutual fund transactions, full history | Current NAV; anything about stocks |
 
-Everything lands in the same two tables — `transactions` and `positions` — so once
-imported there is no difference in how it is analysed.
+---
+
+## Any broker: import a CSV
+
+Download your transaction history from your broker and run:
+
+```bash
+python3 app/import_csv.py ~/Downloads/trades.csv --broker fidelity
+```
+
+The broker name is yours to pick. It does not have to be one this app has heard of, and
+nothing needs registering first.
+
+Columns are matched against the spellings exports actually use (`Trade Date`, `Run Date`,
+`Symbol`, `Instrument`, `Action`, `Side`, `Qty`, `Avg Price`, and so on), and **the match
+is always printed before anything is written**:
+
+```
+  columns: date <- Run Date, ticker <- Symbol, type <- Action, quantity <- Quantity, price <- Price
+  dates: mdy · decimal mark: '.'
+```
+
+Check that line. If a column was matched wrongly, state it instead:
+
+```bash
+python3 app/import_csv.py trades.csv --broker ibkr \
+    --map date=TradeDate --map ticker=Symbol --map type=Action --map quantity=Qty
+```
+
+`--dry-run` parses and reports without writing anything, which is worth doing first.
+
+### What it refuses to guess
+
+Two things in a CSV are ambiguous in a way that produces plausible, wrong numbers rather
+than an error, so both are decided from the whole file and refused when the file does not
+settle them:
+
+- **`01/02/2024`** is 1 February or 2 January depending on the broker. If any date in the
+  file has a day above 12 that settles it for every row. If none does, the import stops
+  and asks for `--date-format dmy` (or `mdy`) rather than silently moving trades between
+  months.
+- **`45,50`** is forty-five and a half in much of Europe and would become 4550 if the
+  comma were simply stripped — a hundredfold error in a price. The decimal mark is worked
+  out per file, and a file that uses both conventions is refused outright.
+
+Rows that cannot be read are reported with their line number and skipped; the rest still
+import.
+
+### What a CSV cannot give you
+
+Trades give cost basis, realised profit, dividends and XIRR. They say nothing about what
+you hold **now** or what it is worth, so unrealised gain and current value need a
+positions snapshot — see the next section. Without one the dashboard shows the history
+honestly and leaves the valuation blank rather than inventing a mark.
+
+---
+
+## Any source: write a JSON envelope
+
+If you can produce JSON, you do not need the CSV importer. Drop a file in `sync/inbox/`
+and run `python3 app/ingest.py inbox`.
+
+```json
+{"kind": "transactions", "broker": "fidelity", "currency": "USD",
+ "data": [
+   {"date": "2024-01-15", "ticker": "ACME", "type": "buy",  "quantity": 10, "price": 150.25},
+   {"date": "2024-03-22", "ticker": "ACME", "type": "sell", "quantity": 4,  "price": 180.00, "fees": 0.65},
+   {"date": "2024-06-01", "ticker": "ACME", "type": "dividend", "amount": 12.40}
+ ]}
+```
+
+```json
+{"kind": "positions", "broker": "fidelity",
+ "data": [{"ticker": "ACME", "quantity": 6, "price": 190.00}]}
+```
+
+`type` is `buy`, `sell` or `dividend`. `amount` is optional and derived from quantity,
+price and fees when absent; money leaving the account is negative. `id` is optional and
+becomes the dedupe key — without one, a key is derived from the row's own contents, so
+re-importing an overlapping export adds only what is new.
+
+A **positions** envelope replaces that broker's entire snapshot, which is why it must name
+its broker: one that could not would wipe another broker's holdings. Send it whenever your
+holdings change; the dashboard marks everything at the last snapshot it has and says how
+old that is.
+
+Other kinds: `quotes` (`{ticker, price, prev_close}`) and `fundamentals`
+(`{ticker, asof, metric, value}` with a `source` on the envelope).
+
+---
+
+## Telling Trans about your broker
+
+Optional, and only cosmetic plus market placement. In `config.json`:
+
+```json
+"brokers": {
+  "fidelity": {"label": "Fidelity", "market": "us", "history": "file"}
+}
+```
+
+- `market` — which market tab its holdings appear under (`us` or `in` as shipped). Without
+  this the data imports fine but sits in no market.
+- `history` — `live` if a sync fetches its trades, `file` if they arrive as an export,
+  `none` if there are none. It decides whether the dashboard ever suggests running a sync
+  for it.
+- `label` — how it is named on screen.
+
+Run `python3 app/brokers.py` to see the registry as it stands.
 
 ---
 

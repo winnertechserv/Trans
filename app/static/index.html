@@ -34,6 +34,11 @@
 /* ── Base ─────────────────────────────────────────────────────────────────────────── */
 *{box-sizing:border-box}
 html{scroll-padding-top:64px;scrollbar-color:var(--line-strong) transparent;
+  /* The second reason the page used to move: Research and Dividends are short enough
+     not to scroll while Holdings and Daily buys are not, so on any platform with
+     classic (non-overlay) scrollbars the content shifted by the scrollbar's width each
+     way. Reserving the gutter costs ~15px and makes the shift impossible. */
+  scrollbar-gutter:stable;
   -webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);
   font:14px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text",
@@ -51,11 +56,17 @@ code{font:12.5px/1.4 ui-monospace,"SF Mono",Menlo,monospace;background:var(--chi
 .skip:focus{top:12px}
 
 /* Every band shares one content column, so the left and right edges of the header,
-   the tabs, the page and the footer line up at any width. */
+   the tabs, the page and the footer line up at any width — and, just as importantly,
+   at every tab. The wide tables used to push this to 2000px and the narrow ones let it
+   fall back, which moved the header, the KPI figures, the tab bar and the footer
+   sideways on every single tab change: on a 2560px monitor, by 280px. The extra room
+   bought nothing. Measured at a 1440px column, the widest table in the app needs
+   1170px of it and no header wraps; the tables are width:100%, so the only thing the
+   extra 560px ever added was space between columns. One width, and the furniture
+   stays where the eye left it. Anything genuinely wider than the column — the
+   fundamentals matrix, which is one column per holding and overflows at any page
+   width — scrolls inside its own .wrap, which is where horizontal scrolling belongs. */
 .top,.kpis,nav,main,footer{padding-inline:max(var(--gutter),calc((100% - var(--page-max)) / 2))}
-/* Holdings and the fundamentals matrix are wide tables: the whole column widens with
-   them rather than just the table, so the edges still agree. */
-body.wide{--page-max:2000px}
 
 /* ── Shell: brand, market, freshness, and the money-flow summary ─────────────────── */
 .shell{background:var(--shell);color:var(--shell-ink);
@@ -134,6 +145,27 @@ tfoot th{color:var(--ink);font-weight:600;border-top:1px solid var(--line-strong
 .arw.up{transform:rotate(180deg)}
 .pos{color:var(--pos)}.neg{color:var(--neg)}.mut{color:var(--mut)}
 .miss{color:var(--mut)}
+
+/* Intrinsic value. The dagger and double dagger mark a figure that came with something
+   worth saying — a caveat, or formulas far enough apart that their median is thin. They
+   are deliberately quiet: the point is that the caveat is reachable, not that the
+   number is suspect. */
+.flag{color:var(--mut);font-size:11px;margin-left:3px;vertical-align:super;cursor:help}
+td[data-tip]{cursor:help}
+button.link{background:none;border:0;padding:0;font:inherit;font-weight:600;color:inherit;
+  cursor:pointer;text-align:left;border-bottom:1px dotted var(--line-strong)}
+button.link:hover{color:var(--acc)}
+tr.vrow.on td{background:var(--chip)}
+.src{display:inline-block;margin-left:6px;padding:0 5px;border-radius:3px;
+  border:1px solid var(--line);background:var(--chip);color:var(--mut);
+  font-size:10px;line-height:15px;vertical-align:1px;cursor:help;white-space:nowrap}
+tr.det td{background:var(--chip);padding:0}
+tr.det:hover td{background:var(--chip)}
+.detwrap{padding:4px 10px 12px}
+table.sub{width:auto;min-width:min(620px,100%);font-size:13px}
+table.sub td{border-bottom:1px solid var(--line);padding:5px 14px 5px 0;white-space:normal}
+table.sub td:first-child{color:var(--mut)}
+table.sub tr:last-child td{border-bottom:0}
 
 /* Holding name cells. Names ellipse inside their box instead of running into the next
    column; the full name and key stay in the tooltip. */
@@ -233,6 +265,15 @@ button.act.ghost:hover{background:var(--chip)}
 .banner::before{content:"";position:absolute;left:14px;top:13px;width:16px;height:16px;background:var(--warn);
   -webkit-mask:var(--warn-icon) center/contain no-repeat;mask:var(--warn-icon) center/contain no-repeat}
 :root{--warn-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.5 15 14H1z' fill='none' stroke='%23000' stroke-width='1.5' stroke-linejoin='round'/%3E%3Cpath d='M8 6v3.5M8 11.6v.4' stroke='%23000' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E")}
+/* Not everything worth saying is a warning. A market you have not traded in for three
+   weeks is in a normal state, and dressing it in the same amber triangle as a failed
+   sync teaches the eye to ignore both. */
+.banner.info{background:var(--chip);border-color:var(--line);color:var(--mut)}
+.banner ul.tight{margin:6px 0 4px;padding-left:18px}
+.banner ul.tight li{margin:2px 0}
+.banner.info::before{background:var(--mut);-webkit-mask:var(--info-icon) center/contain no-repeat;
+  mask:var(--info-icon) center/contain no-repeat}
+:root{--info-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6.6' fill='none' stroke='%23000' stroke-width='1.4'/%3E%3Cpath d='M8 7.2v4' stroke='%23000' stroke-width='1.5' stroke-linecap='round'/%3E%3Ccircle cx='8' cy='4.8' r='.85' fill='%23000'/%3E%3C/svg%3E")}
 .tr-sell td{background:color-mix(in srgb,var(--warn) 7%,transparent)}
 .tr-lot td{font-size:12px;padding-top:2px;padding-bottom:2px}
 pre{background:var(--chip);padding:12px 14px;border-radius:8px;overflow-x:auto;
@@ -301,6 +342,39 @@ details[open]{padding-bottom:10px}
 
 .sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
   clip:rect(0 0 0 0);white-space:nowrap;border:0}
+/* ── Neff screen ──────────────────────────────────────────────────────────────────
+   The one tab that takes input. The boxes sit in a single wrapping row with their
+   labels above them, so a form of eight short numeric fields reads as one band rather
+   than eight stacked rows, and the Recalculate button ends the band where the eye
+   already is. */
+.nfg{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin:6px 0 4px}
+.nff{display:flex;flex-direction:column;gap:3px;min-width:0}
+.nff>span{font-size:12px;color:var(--mut);white-space:nowrap}
+.nff input{width:116px}
+.nff.wide input{width:200px}
+/* The benchmark table's own inputs: no label above each one, because the column
+   heading is the label. */
+.bmi{width:88px;height:32px;padding:0 8px}
+.bmi.bmw{width:150px}
+#nbtab td{vertical-align:middle}
+#nbtab td .cname{max-width:260px;white-space:normal}
+.rule-pass{color:var(--pos);font-weight:650;letter-spacing:.02em}
+.rule-fail{color:var(--neg);font-weight:650;letter-spacing:.02em}
+.rule-na{color:var(--mut)}
+/* The step number is a gutter, not a column of data. */
+.steps td:first-child{width:26px;text-align:right;color:var(--mut);
+  font-variant-numeric:tabular-nums}
+.steps td{vertical-align:top}
+.steps td:nth-child(2){text-align:left}
+/* Cells are nowrap everywhere else, which is right for a column of figures and wrong
+   for the paragraph of explanation an expanded row opens with. */
+.det td{white-space:normal}
+.calc{font:12px/1.5 ui-monospace,"SF Mono",Menlo,monospace;color:var(--mut);
+  white-space:normal}
+/* Marks a figure as yours rather than the data's — the distinction the whole tab
+   turns on, so it travels with the number instead of living in a legend. */
+.yours{font-size:9.5px;font-weight:700;color:var(--acc);margin-left:4px;
+  vertical-align:super;cursor:help;letter-spacing:.03em}
 .best{font-weight:650}
 button.flowlink{background:none;border:0;border-bottom:1px dotted var(--acc);padding:0;
   font:inherit;color:var(--acc);cursor:pointer}
@@ -427,6 +501,7 @@ function setPref(k,v){
 const TABS=[['overview','Overview','/'],['holdings','Holdings','/holdings'],
  ['buys','Daily buys','/daily-buys'],['div','Dividends','/dividends'],
  ['analysis','Analysis','/analysis'],['fund','Fundamentals','/fundamentals'],
+ ['value','Intrinsic value','/value'],['neff','Neff screen','/neff'],
  ['research','Research','/research'],['sync','Sync & cost','/sync']];
 const PATH_OF=Object.fromEntries(TABS.map(([k,,p])=>[k,p]));
 let tab='overview';
@@ -510,8 +585,9 @@ async function loadMarket(){
   const K=Object.fromEntries([
     ['value','Current value',usd(o.market_value),'Shares held now × the latest price'],
     ['cost','Currently invested',usd(o.cost_basis),
-     'What the shares you still hold actually cost. Zerodha reports a split-adjusted '
-     +'average; for Robinhood it is weighted-average cost off the order history.'],
+     'What the shares you still hold actually cost. Where a broker reports its own '
+     +'average cost that figure is used, because it is split-adjusted; otherwise it is '
+     +'weighted-average cost derived from the order history.'],
     ['unreal','Unrealized gain',gain(o.unrealized),'Current value less what those shares cost — on paper, not banked'],
     ['invested','Total invested',usd(o.invested),'Every unit of currency ever spent buying. Not reduced by sales.'],
     ['sold','Total sold',usd(o.proceeds),'Lifetime cash out of sales'],
@@ -522,8 +598,9 @@ async function loadMarket(){
      `Money actually banked: ${usd(o.realized)} profit on shares sold plus ${usd(o.dividends)} `
      +`in dividends. Excludes the ${usd(o.unrealized)} of unrealized gain on what you still hold.`],
     ['divs','Dividends',usd(o.dividends,2),
-     'US: reconstructed from DRIP reinvestment orders, so cash dividends are invisible. '
-     +'India: 0 because the Zerodha tradebook carries no dividend rows.'],
+     'Only what the imported data records. Where dividends are reconstructed from '
+     +'reinvestment orders, any taken as cash are invisible; where the import carries '
+     +'no dividend rows at all, this reads 0 rather than unknown.'],
     // Four slices of the same flows. Each is a real XIRR over its own subset, never an
     // average of the others — which is why they do not add up to the net figure and are
     // not meant to.
@@ -542,19 +619,26 @@ async function loadMarket(){
      +`still held. Counted that way rather than by every flow landing in the window, `
      +`because a sale whose purchase predates it would bring proceeds with none of the `
      +`cost and read as a spectacular year.`],
-    // Two different ages, and conflating them hid a month-old fund NAV behind a
-    // one-day-old trade. Transactions lead; prices are named underneath when they lag.
-    ['fresh','Data through',
-     (h.last_transaction_date
-        ? h.last_transaction_date+(h.days_stale>1?` (${h.days_stale}d old)`:'')
-        : 'holdings only')
-     + (h.price_days_stale>1 ? `<span class="pxage">prices ${h.price_days_stale}d old</span>` : ''),
-     (h.prices||[]).length
-        ? 'Marks were last refreshed: '
-          + h.prices.map(p=>`${p.asset} ${p.days}d ago`).join(', ')
-          + '. Transactions and prices age separately — a recent trade does not mean '
-          + 'current prices.'
-        : null]
+    // Three different ages, and they were being collapsed into one. "Data through"
+    // showed the newest TRANSACTION date, so a market nobody had traded in for three
+    // weeks was labelled 21 days old while its holdings and prices had been fetched
+    // that morning. The label now says what the date actually is, and the age shown
+    // beside it is the age of the data — the only one a sync can change.
+    ['fresh','Trades through',
+     (h.last_transaction_date || 'holdings only')
+     + (h.fetch_days_stale>1 ? ` <span class="pxage">data ${h.fetch_days_stale}d old</span>` : '')
+     + (h.price_days_stale>1 ? ` <span class="pxage">prices ${h.price_days_stale}d old</span>` : ''),
+     'The date of the newest trade on file'
+     + (h.days_stale>1 ? `, ${h.days_stale} days ago` : '')
+     + (h.fetched_asof ? `. Holdings and prices were last fetched ${h.fetched_asof}` : '')
+     + '. These age separately, and an old trade date is not a stale database — it can '
+     + 'simply mean you have not traded.'
+     + ((h.history_needs_file||[]).length
+        ? ' ' + h.history_needs_file.map(b=>`${b.label||b.broker} history ${b.how}`).join('; ') + '.'
+        : '')
+     + ((h.prices||[]).length
+        ? ' Marks were last refreshed: ' + h.prices.map(p=>`${p.asset} ${p.days}d ago`).join(', ') + '.'
+        : '')]
   ].map(([k,...r])=>[k,r]));
   // Read as one sentence, left to right: what it is worth now and what that is up on
   // paper; the capital that went in, came back out, and is still in; what was banked;
@@ -588,11 +672,30 @@ async function boot(){
   applyRoute(routeFrom(location.pathname),{replace:true});   // deep link / refresh
 }
 function render(){
-  // Wide tables, not prose. The class sits on <body> so the header, tabs, page and footer
-  // all widen together and their edges keep agreeing.
+  // No per-tab width any more — see the .top,.kpis,nav,main,footer rule. Every tab gets
+  // the same column, so switching tabs changes what is in the page and nothing about
+  // where the page is.
   hideTip();
-  document.body.classList.toggle('wide', tab==='holdings'||(tab==='fund'&&fundView==='matrix'));
-  ({overview,holdings,buys,div:divs,analysis,fund,research,sync:syncv}[tab])();
+  ({overview,holdings,buys,div:divs,analysis,fund,value:valuation,
+    neff:neffScreen,research,sync:syncv}[tab])();
+}
+
+// "Data is N days old. Run a sync." used to appear whenever the newest TRANSACTION was
+// old — which is not a measure of how fresh the data is, but of how recently you
+// traded. A portfolio left alone for three weeks was reported as a stale database.
+//
+// The banner that replaced it was worse in a different way: it named particular
+// brokers and told the reader which export to go and fetch. True for one user, noise
+// for everyone else who clones this. A dashboard should not lecture about brokers.
+//
+// So: the only banner left is the one a sync can actually act on. How long since you
+// traded, and which brokers need an export, are facts about the data — they live in
+// the freshness tooltip and on the Sync tab, where someone has gone looking.
+function staleBanner(h){
+  if(!(h.fetch_days_stale>2)) return '';
+  return `<div class="banner">Holdings and prices were last fetched
+    <b>${h.fetch_days_stale} days ago</b>${h.fetched_asof?` (${esc(h.fetched_asof)})`:''}.
+    Run a sync from the <b>Sync &amp; cost</b> tab.</div>`;
 }
 
 function overview(){
@@ -603,22 +706,21 @@ function overview(){
     <b>bootstrap</b> to pull your full history, or restore a backup with
     <code>./run.sh --restore</code>.</p></div>`; return; }
   $('#main').innerHTML=`
-  ${h.days_stale>2?`<div class="banner">Data is ${h.days_stale} days old. Run a sync from the
-    <b>Sync &amp; cost</b> tab.</div>`:''}
+  ${staleBanner(h)}
   ${h.price_days_stale>7?`<div class="banner">
     <b>Prices are ${h.price_days_stale} days old.</b>
     ${(h.prices||[]).filter(p=>p.days>7).map(p=>`${p.n} ${p.asset} position${p.n>1?'s':''}
       last marked ${p.oldest}`).join('; ')}. Values and unrealized gain are computed from
-    those marks. Run a sync, and for mutual funds
-    <code>python3 app/navs.py</code> refreshes NAVs from AMFI.
+    those marks. Run a sync; <code>python3 app/navs.py</code> refreshes fund NAVs
+    where a public source covers them.
     </div>`:''}
   ${(o.unreconciled||[]).length?`<div class="banner">
     <b>${o.unreconciled.length} fund${o.unreconciled.length>1?'s hold':' holds'} more units than the
     imported order history accounts for</b> —
     ${o.unreconciled.map(t=>{const x=r.find(y=>y.ticker===t)||{};
       return `${(x.name||t)} is short ${x.short_units} units`;}).join('; ')}.
-    Purchase rows are missing, most likely a financial year absent from the Console
-    export. Realized gain/loss is overstated by the value of those missing purchases
+    Purchase rows are missing — most often a period absent from the imported history.
+    Realized gain/loss is overstated by the value of those missing purchases
     until the gap is filled, because profit is derived as sold − (invested − still held).
     </div>`:''}
   <div class="grid wide">
@@ -658,9 +760,9 @@ function allocRows(open){
              ||(p.sector_label||'').toUpperCase().includes(q)))
     .sort(cmpBy(allocKey,allocDir));
 }
-// A stock's ticker is how you think of it; a fund's is an ISIN or, on Paytm, a folio and
-// a hash — meaningless to read and long enough to force the table sideways. So funds lead
-// with their name and carry the key only as a tooltip.
+// A stock's ticker is how you think of it; a fund's is an ISIN or, where an import had
+// no identifier to use, a synthetic key — meaningless to read and long enough to force
+// the table sideways. So funds lead with their name and carry the key only as a tooltip.
 function label(p){
   const synthetic = p.asset==='mf' || /^(PM\d|INF[0-9A-Z]{9})/.test(p.ticker);
   if(synthetic && p.name)
@@ -797,6 +899,24 @@ function movers(r){
 // column appears in Allocation and Holdings and the two must not drift apart, and because
 // several of these are exactly where the numbers mislead if you assume the obvious.
 const INFO={
+ owner_earnings_dcf:"Owner earnings grown at g for the projection window, discounted at "
+   +"r, plus a perpetuity terminal value. The closest of the four to what Buffett "
+   +"describes doing in the 1986 letter, and the one that moves most when you change an "
+   +"assumption.",
+ gordon:"Owner earnings capitalised forever: OE x (1+g) / (r - g). The perpetuity only "
+   +"converges while g stays under the hurdle rate, so where it does not, the "
+   +"sustainable terminal rate is used instead and the cell says so.",
+ graham:"Benjamin Graham's EPS x (8.5 + 2g), from Security Analysis — not Buffett's, "
+   +"despite how often it is posted as his. It multiplies a single year of earnings and "
+   +"has no ceiling, so a company at the top of its cycle comes out enormous.",
+ ten_cap:"Ten times pre-tax owner earnings (pre-tax income + depreciation - capex), i.e. "
+   +"the price at which the business yields 10% pre-tax. A screen, not a valuation.",
+ median:"The middle of whichever formulas produced a figure. It is a summary of four "
+   +"disagreeing methods, not a fifth and better one — read the spread beside it.",
+ buy_below:"Median less the margin of safety. Buffett's point was never that the "
+   +"estimate is right, it is that you should not need it to be.",
+ upside:"Median against the current price. Positive means the formulas land above what "
+   +"the market is charging; it says nothing about whether they are right.",
  ticker:"Broker symbol, normalised. NSE series codes are stripped (MTARTECH-BE becomes "
    +"MTARTECH) and renamed companies are folded onto the current symbol (GET&D into "
    +"GVT&D) so trades and holdings line up.",
@@ -823,9 +943,9 @@ const INFO={
  proceeds:"Cash received from sales, over all time. Money already out of the market.",
  market_value:"Shares currently held x the broker's latest price. Only what is still "
    +"owned, which is why it can sit far below Invested once you have sold.",
- dividends:"Dividends recorded. On the US side these are reconstructed from DRIP "
-   +"reinvestment orders, so cash dividends taken as cash are invisible. On the India "
-   +"side this is 0 because Zerodha's tradebook carries no dividend rows at all.",
+ dividends:"Dividends recorded, which is not the same as dividends received. Where "
+   +"they are reconstructed from reinvestment orders, any paid out as cash are "
+   +"invisible; where the imported history carries no dividend rows, this reads 0.",
  net_profit:"Sold + Dividends + Value - Invested. The whole-life result in currency, "
    +"including positions you have closed.",
  days_held:"Days actually owning shares, not first-to-last span — a position you exited "
@@ -1276,6 +1396,696 @@ async function fundMatrix(){
     setPref('fmExtra',fmExtra); fundMatrix();};
 }
 
+// ── Intrinsic value ──────────────────────────────────────────────────────────────────
+// Four formulas side by side, because "the Buffett formula" is four different things and
+// they disagree by multiples on the same company. Picking one and calling it the
+// intrinsic value would be the most misleading thing this dashboard could do. Showing
+// all four, with the inputs that fed them and the spread between them, is the honest
+// version of the same question — and the spread is usually the finding.
+let valKey=pref('valKey','market_value'), valDir=pref('valDir',-1), valOpen=null;
+
+// Cash-flow figures run to the hundreds of billions; full digits make the row unreadable
+// and the extra precision is not real anyway.
+const vbig=n=>n==null?'—':Math.abs(n)>=1e9?usd(n/1e9,2)+'bn'
+  :Math.abs(n)>=1e6?usd(n/1e6,1)+'m':usd(n,0);
+const vshares=n=>n==null?'—':fmt(n/1e6,1)+'m';
+
+// A withheld figure keeps its reason on the dash; a figure with a caveat keeps it on a
+// marker. The two are different and the cell should not blur them.
+function valCell(m){
+  if(!m||m.per_share==null)
+    return `<td class="miss"${m&&m.note?` data-tip="${esc(m.note)}"`:''}>—</td>`;
+  return `<td${m.caveat?` data-tip="${esc(m.caveat)}"`:''}>${usd(m.per_share,2)}`
+    +(m.caveat?'<span class="flag" aria-label="read the caveat">†</span>':'')+`</td>`;
+}
+
+// Where the figures came from, on the row itself. Two routes feed this table — the
+// filing as the company tagged it, and a vendor's normalised rendering of it — and a
+// column of numbers that does not say which is quietly claiming they are the same kind
+// of thing. Only the non-authoritative ones are badged: an unlabelled row is a filing,
+// which is what the table is for, and badging every row would make the distinction
+// invisible again.
+const SRCTAG={yahoo:'Yahoo',unknown:'?'};
+const SRCLABEL={sec:'SEC filing',yahoo:'Yahoo',unknown:'unrecorded'};
+// Badged per row only where the market is mixed. Every Indian figure comes from Yahoo,
+// and forty identical badges say nothing a sentence above the table cannot — worse,
+// they train the eye to skip the badge in the one market where it carries information.
+function valSrc(r,uniform){
+  if(uniform) return '';
+  const ss=(r.sources||[]).filter(x=>x!=='sec');
+  if(!ss.length) return '';
+  return ss.map(x=>`<span class="src" data-tip="${esc(r.source_note||'')}">`
+    +`${esc(SRCTAG[x]||x)}</span>`).join('');
+}
+
+function valInputs(r){
+  const i=r.inputs;
+  if(!i) return `<p class="mut">${esc(r.note||'No inputs on file.')}</p>`;
+  const row=(k,v,note)=>`<tr><td>${k}</td><td>${v}</td>
+    <td class="mut txt">${note||''}</td></tr>`;
+  // Per fiscal year, because a holding can be mixed: a gap filled from a vendor for one
+  // year sits beside filing figures for the others, and the growth rate spans both.
+  const years=(i.history||[]).map(h=>`${esc(h.asof)} ${(h.sources||[])
+    .map(x=>esc(SRCLABEL[x]||x)).join('+')||'—'}`).join(' · ');
+  return `<table class="sub"><tbody>
+   ${row('Source',(i.source_labels||[]).map(esc).join(' + ')||'—',
+      esc(i.source_note||'')+(years?`<br>${years}`:''))}
+   ${row('Operating cash flow',vbig(i.operating_cash_flow),`fiscal year ending ${esc(i.asof)}`)}
+   ${row('Capital expenditure',vbig(i.capex),'as reported')}
+   ${row('Maintenance capex',vbig(i.maintenance_capex),
+      `what gets subtracted — basis <b>${esc(i.maintenance_capex_basis||'total')}</b>,
+       ${esc(i.maintenance_capex_label||'')}. No company reports this figure; it is a
+       choice, and the biggest one here.`)}
+   ${row('<b>Owner earnings</b>','<b>'+vbig(i.owner_earnings)+'</b>','operating cash flow less maintenance capex')}
+   ${row('Owner earnings per share',usd(i.owner_earnings_per_share,2),'')}
+   ${row('Pre-tax income',vbig(i.pretax_income),'')}
+   ${row('Depreciation &amp; amortisation',vbig(i.depreciation_amortisation),'')}
+   ${row('Pre-tax owner earnings',vbig(i.pretax_owner_earnings),'pre-tax income + D&amp;A − maintenance capex; feeds ten cap')}
+   ${row('Diluted EPS',usd(i.eps_diluted,2),'feeds Graham')}
+   ${row('Diluted shares',vshares(i.shares_diluted),'')}
+   ${row('Growth rate g',spct(i.growth,1),
+      esc(i.growth_source||'')+(i.growth_clamped
+        ? ' — <b>clamped</b>: the rate in the filings was further from zero than the cap'
+        : ''))}
+   ${row('Discount rate r',pct(i.discount_rate,1),'the hurdle this money has to clear')}
+   ${row('Terminal growth',pct(i.terminal_growth,1),`perpetuity after ${i.years} years`)}
+  </tbody></table>`;
+}
+
+async function valuation(){
+  $('#main').innerHTML=skel(7);
+  const d=await get('/api/valuation?market='+(STATE.market||'us'));
+  if(d.error){ $('#main').innerHTML=`<div class="card"><h2>Intrinsic value</h2>
+    <p class="mut">${esc(d.error)}</p></div>`; return; }
+  const a=d.assumptions, MS=d.methods;
+  const live=d.rows.filter(r=>!r.skipped), na=d.rows.filter(r=>r.skipped);
+  const valued=live.filter(r=>r.median!=null);
+  // One source across the whole market, or a mixture? It decides whether provenance
+  // belongs in a sentence or on every row.
+  const srcs=[...new Set(live.flatMap(r=>r.sources||[]))].sort();
+  const uniform=srcs.length===1?srcs[0]:null;
+  const pick=r=>valKey==='ticker'?r.ticker
+    :MS.some(m=>m.key===valKey)?r.methods[valKey].per_share:r[valKey];
+  const rows=live.slice().sort((x,y)=>{
+    const A=pick(x), B=pick(y);
+    if(A==null&&B==null) return 0;
+    if(A==null) return 1;                       // withheld figures sink, either direction
+    if(B==null) return -1;
+    return typeof A==='string'?valDir*A.localeCompare(B):valDir*(A-B);
+  });
+  const th=(k,l,cls)=>sortTh('vk',k,l,valKey,valDir,{cls:cls||'num'});
+
+  $('#main').innerHTML=`
+  <div class="card full">
+   <div class="row" style="justify-content:space-between">
+     <h2 style="margin:0">Intrinsic value</h2>
+     <span class="count">${valued.length} of ${live.length} holdings valued</span></div>
+   <p class="note"><b>Buffett never published a formula.</b> What he published, in the
+    1986 letter, was a definition — <i>owner earnings</i> — and the four calculations
+    below are the common ways people turn it into a number. They disagree by multiples
+    on the same company, which is why all four are here rather than one. Each is a
+    mechanical estimate from the assumptions in this box: not a recommendation, not a
+    target price, and no better than the assumptions behind it.</p>
+   <p class="mut">Discount rate <b>${pct(a.discount_rate,1)}</b> ·
+    terminal growth <b>${pct(a.terminal_growth,1)}</b> ·
+    projection <b>${a.years} years</b> ·
+    growth capped at <b>±${pct(a.growth_cap,0)}</b> ·
+    margin of safety <b>${pct(a.margin_of_safety,0)}</b> ·
+    maintenance capex <b>${esc(a.maintenance_capex)}</b>.
+    These are yours to set, under <code>valuation</code> in <code>config.json</code>.</p>
+   <p class="mut">${uniform?`Every figure below came from
+     <b>${esc(SRCLABEL[uniform]||uniform)}</b>${uniform==='yahoo'?`: normalised
+     statements, a step further from the filing than the document itself, and the
+     consolidated-versus-standalone choice is Yahoo's rather than yours`:''}.`
+    :srcs.length>1?`Figures come from more than one source — rows marked
+     <span class="src">Yahoo</span> fall back to Yahoo's normalised statements because
+     the SEC index carries no readable annual report for them. Unmarked rows were read
+     from the filing.`:''}</p>
+   ${valued.length?'':`<div class="banner">No holding in this market has the cash-flow
+    figures these formulas need. Say <b>refresh valuations</b> in Claude Code — it
+    pulls SEC filing facts for US holdings and Yahoo statements for Indian ones.</div>`}
+   <div class="wrap"><table id="vtab"><thead><tr>
+     ${th('ticker','Holding','')}
+     ${th('price','Price')}
+     ${MS.map(m=>th(m.key,m.label)).join('')}
+     ${th('median','Median')}
+     ${th('buy_below','Buy below')}
+     ${th('upside','vs price')}
+   </tr></thead><tbody>
+   ${rows.map(r=>{
+     const open=valOpen===r.ticker;
+     return `<tr class="vrow${open?' on':''}">
+      <td><button type="button" class="link" data-vt="${esc(r.ticker)}"
+        aria-expanded="${open}">${esc(r.ticker)}</button>${valSrc(r,uniform)}
+        ${r.name?`<div class="cname">${esc(r.name)}</div>`:''}</td>
+      <td class="num">${usd(r.price,2)}</td>
+      ${MS.map(m=>valCell(r.methods[m.key])).join('')}
+      <td class="num">${r.median==null?'<span class="miss">—</span>':usd(r.median,2)}
+        ${r.median==null?'':(r.n_methods<2?`<span class="flag"
+          data-tip="Only one of the four formulas could be computed here, so this is
+          that single figure, not a median of anything. Open the row to see which
+          inputs are missing.">‡</span>`
+         :r.spread&&r.spread>3?`<span class="flag"
+          data-tip="The formulas that produced a figure are ${fmt(r.spread,1)}× apart,
+          top to bottom. A median across answers that far apart is not worth much.">‡</span>`:'')}</td>
+      <td class="num">${r.buy_below==null?'<span class="miss">—</span>':usd(r.buy_below,2)}</td>
+      <td class="num ${r.upside==null?'mut':sign(r.upside)}">${r.upside==null?'—':spct(r.upside,0)}</td>
+     </tr>`+(open?`<tr class="det"><td colspan="${MS.length+5}">
+       <div class="detwrap">${valInputs(r)}
+       ${r.note?`<p class="mut">${esc(r.note)}</p>`:''}</div></td></tr>`:'');
+   }).join('')}
+   </tbody></table></div>
+   <p class="note">† a figure with something that needed saying — hover it.
+    ‡ the formulas are more than 3× apart, or only one of them could be computed. A dash is a figure deliberately withheld;
+    hover it for the reason. Nothing here is rounded up into a number that the filings
+    do not support.</p>
+  </div>
+
+  <div class="card"><h2>What each column computes</h2>
+   <table><tbody>
+   ${MS.map(m=>`<tr><td style="width:170px"><b>${esc(m.label)}</b></td>
+     <td class="mut">${esc(m.detail)}</td></tr>`).join('')}
+   </tbody></table>
+   <p class="note"><b>Maintenance capex is the one term nobody reports</b>, and it is
+    the biggest lever over every figure above. Buffett's definition subtracts only the
+    capital spending needed to hold the business's competitive position; filings
+    disclose total capex and nothing finer. Three bases are available, set with
+    <code>maintenance_capex</code> under <code>valuation</code> in
+    <code>config.json</code> — currently <b>${esc(a.maintenance_capex)}</b>:</p>
+   <table><tbody>
+    <tr><td style="width:170px"><b>total</b></td><td class="mut">Every dollar of capex
+     counts as maintenance. Conservative, and right for a steady business; it reads a
+     company building new capacity as one whose earnings are evaporating.</td></tr>
+    <tr><td><b>depreciation</b></td><td class="mut">Depreciation stands in, so capex
+     above it counts as growth investment. The textbook proxy, and generous to a heavy
+     spender — it assumes the buildout pays off.</td></tr>
+    <tr><td><b>lesser</b></td><td class="mut">The smaller of the two. Never claims more
+     maintenance than was actually spent, never counts growth spend as maintenance.</td></tr>
+   </tbody></table>
+   <p class="note">The choice is worth multiples, not percentages. On
+    <b>total</b>, a company whose capex has outgrown its cash flow shows owner earnings
+    shrinking and values at a fraction of its price; on <b>depreciation</b> the same
+    filings can show it growing and land near the market. Neither is the truth — which
+    is why the basis is named here and on every row rather than buried in the code.</p>
+  </div>
+
+  ${na.length?`<div class="card"><h2>Not applicable</h2>
+   <p class="mut">${na.map(r=>esc(r.ticker)).join(', ')} — funds, commodities and crypto
+    have no owner earnings, so none of these four formulas says anything about them.</p>
+   </div>`:''}`;
+
+  $('#vtab').onclick=e=>{
+    const sb=e.target.closest('button.sort');
+    if(sb){ const k=sb.dataset.vk;
+      if(k===valKey) valDir=-valDir; else { valKey=k; valDir=k==='ticker'?1:-1; }
+      setPref('valKey',valKey); setPref('valDir',valDir); return valuation(); }
+    const tb=e.target.closest('[data-vt]');
+    if(tb){ valOpen = valOpen===tb.dataset.vt ? null : tb.dataset.vt; return valuation(); }
+  };
+}
+
+// ── Neff screen ──────────────────────────────────────────────────────────────────
+// John Neff's low-P/E filter, and the one tab you can type into. Everything else in
+// this dashboard reports what the data says; this one also takes what you think —
+// next year's earnings, a price you are considering, the market's own multiple — and
+// shows the arithmetic. A figure you typed is marked, because the difference between
+// a filing and a forecast is the whole of the investment case.
+let NEFF=null, neffKey=pref('neffKey','trr_vs_market'), neffDir=pref('neffDir',-1),
+    neffOpen=null, neffAdd=false, neffErr='';
+// Figures a Pull proposed and nobody has saved. Kept out of NEFF on purpose: they are
+// a suggestion sitting in the boxes, and a re-render must not promote them to fact.
+let neffPulled={}, neffPullNote='';
+
+// Which stored fields are rates. Held as fractions everywhere — typed, shown and
+// compared as percentages — and the server says which is which so the two halves
+// cannot drift apart.
+function neffRates(d){
+  return new Set(Object.entries({...(d.fields||{}),...(d.benchmark_fields||{})})
+    .filter(([,isRate])=>isRate).map(([k])=>k));
+}
+const nnum=v=>{const s=String(v??'').trim(); if(!s) return null;
+  const n=Number(s.replace(/,/g,'')); return Number.isFinite(n)?n:null;};
+// A field the screen is reading back to you: shown as a percentage if it is a rate,
+// blank if there is nothing stored. Never a 0 standing in for "not set".
+const nshow=(v,isRate)=>v==null?'':isRate?String(+(v*100).toFixed(4)):String(v);
+// The marker on a figure that came from you rather than from the data.
+const nyours=(r,f)=>r.sources&&r.sources[f]==='yours'
+  ?'<span class="yours" data-tip="You typed this figure. It overrides whatever the data says.">you</span>':'';
+
+function nfInput(scope,f,label,val,ph,wide){
+  return `<label class="nff${wide?' wide':''}"><span>${esc(label)}</span>
+    <input data-nf="${esc(scope)}" data-f="${esc(f)}" value="${esc(val??'')}"
+      ${ph?`placeholder="${esc(ph)}"`:''} inputmode="decimal" autocomplete="off"
+      spellcheck="false" aria-label="${esc(label)}"></label>`;
+}
+function nfRead(scope,rates,textFields){
+  const o={};
+  document.querySelectorAll(`[data-nf="${scope}"]`).forEach(el=>{
+    const f=el.dataset.f, raw=el.value.trim();
+    if((textFields||[]).includes(f)){ o[f]=raw||null; return; }
+    if(raw===''){ o[f]=null; return; }
+    const v=nnum(raw);
+    o[f]= v==null?null:(rates.has(f)?v/100:v);
+  });
+  return o;
+}
+async function nfSave(ticker,scope){
+  const rates=neffRates(NEFF);
+  const r=await post('/api/neff/save',{market:STATE.market,ticker:ticker||'',
+    fields:nfRead(scope,rates,NEFF.text_fields)});
+  if(r.error){ neffErr=r.error; } else { NEFF=r; neffErr=''; }
+  drawNeff();
+}
+
+// The seven figures a stock can be screened on, in the order the formula uses them.
+const NEFF_IN=[
+  ['price','Price','what the screen divides by — type one to ask what-if'],
+  ['eps','EPS (12m)','trailing, per share'],
+  ['dividend','Dividend (12m)','per share in currency, not the yield'],
+  ['eps_fy1','EPS next yr','your estimate'],
+  ['eps_fy2','EPS year after','with the one before it, this is step 4'],
+  ['growth','Growth %','a rate, if you have one instead of the two estimates'],
+  ['roe','ROE %',''],
+];
+
+const NEFF_RATE_IN=new Set(['growth','roe']);
+function neffFormFields(scope){
+  return NEFF_IN.map(([f,l,ph])=>nfInput(scope,f,l,'',ph)).join('');
+}
+// A box holds only what you typed. Whatever the screen resolved for itself sits in the
+// placeholder instead, so you can see the figure you would be replacing without the
+// form quietly turning every derived number into a permanent override the moment you
+// press Recalculate — which is what prefilling the values did.
+function neffRowFields(r){
+  const i=r.inputs, mine=f=>r.sources[f]==='yours';
+  const cur={price:i.price,eps:i.eps,dividend:i.dividend,growth:i.growth,roe:r.roe,
+             eps_fy1:i.eps_fy1,eps_fy2:i.eps_fy2};
+  return NEFF_IN.map(([f,l,ph])=>{
+    const rate=NEFF_RATE_IN.has(f), v=cur[f];
+    const typed=(f==='eps_fy1'||f==='eps_fy2')||mine(f);
+    const shown=v==null?null:rate?(+(v*100).toFixed(2))+'%':fmt(v,2);
+    return nfInput('row',f,l,typed?nshow(v,rate):'',shown||ph);
+  }).join('');
+}
+
+// Step by step, with the numbers substituted in. The worked arithmetic is the point:
+// a ratio you cannot check is a ratio you have to take on trust.
+function neffSteps(r,bm,sym){
+  const i=r.inputs, n=(v,d=2)=>v==null?'—':fmt(v,d);
+  const S=[
+    ['P/E','Price ÷ EPS',
+     i.price!=null&&i.eps?`${n(i.price)} ÷ ${n(i.eps)}`:null, r.pe, v=>fmt(v,1)],
+    ['Relative P/E','stock P/E ÷ benchmark P/E',
+     r.pe&&bm.ready?`${fmt(r.pe,1)} ÷ ${fmt(bm.pe,2)}`:null, r.relative_pe, v=>pct(v,0)],
+    ['Dividend yield','Dividend ÷ Price',
+     i.dividend!=null&&i.price?`${n(i.dividend)} ÷ ${n(i.price)}`:null,
+     r.dividend_yield, v=>pct(v,2)],
+    ['EPS growth', r.sources.growth==='your EPS estimates'
+       ? '(year-after EPS − next-year EPS) ÷ next-year EPS'
+       : (r.sources.growth||'no growth figure could be resolved'),
+     i.eps_fy1!=null&&i.eps_fy2!=null?`(${n(i.eps_fy2)} − ${n(i.eps_fy1)}) ÷ ${n(i.eps_fy1)}`:null,
+     r.eps_growth, v=>pct(v,1)],
+    ['Total return ratio','(growth% + yield%) ÷ P/E',
+     r.eps_growth!=null&&r.dividend_yield!=null&&r.pe
+       ?`(${fmt(r.eps_growth*100,1)} + ${fmt(r.dividend_yield*100,1)}) ÷ ${fmt(r.pe,1)}`:null,
+     r.total_return_ratio, v=>fmt(v,2)],
+    ['TRR vs benchmark','stock TRR ÷ benchmark TRR',
+     r.total_return_ratio!=null&&bm.trr_ready
+       ?`${fmt(r.total_return_ratio,2)} ÷ ${fmt(bm.total_return_ratio,2)}`:null,
+     r.trr_vs_market, v=>fmt(v,2)+'×'],
+  ];
+  return `<table class="sub steps"><tbody>${S.map(([l,f,calc,v,fm],ix)=>
+    `<tr><td>${ix+1}</td><td><b>${esc(l)}</b><div class="calc">${esc(f)}</div></td>
+     <td class="calc txt">${calc?esc(calc)+' =':''}</td>
+     <td class="num"><b>${v==null?'<span class="miss">—</span>':fm(v)}</b></td></tr>`
+  ).join('')}</tbody></table>`;
+}
+
+const RULEMARK=p=>p===true?'<span class="rule-pass">PASS</span>'
+  :p===false?'<span class="rule-fail">FAIL</span>':'<span class="rule-na">—</span>';
+
+function neffRules(r,fmtOf){
+  return `<table class="sub"><thead><tr><th class="txt">Neff rule</th>
+    <th class="txt">Needs</th><th class="num">This stock</th><th class="num">Result</th></tr></thead>
+   <tbody>${r.rules.map(x=>`<tr>
+     <td class="txt">${esc(x.label)}${x.core?'<span class="flag" data-tip="One of the two tests that are Neff’s method rather than hygiene around it. A stock that fails this is not a Neff stock, whatever else it clears.">‡</span>':''}</td>
+     <td class="txt mut">${esc(x.need)}</td>
+     <td class="num">${x.actual==null?'<span class="miss">—</span>':fmtOf(x.key,x.actual)}</td>
+     <td class="num"${x.unjudged?` data-tip="${esc(x.unjudged)}"`:''}>${RULEMARK(x.pass)}</td>
+    </tr>`).join('')}</tbody></table>`;
+}
+
+const NEFFFMT={pe_floor:v=>fmt(v,1),rel_pe:v=>pct(v,0),growth:v=>pct(v,1),
+  yield:v=>pct(v,2),trr:v=>fmt(v,2)+'×',roe:v=>pct(v,1)};
+const nfmtOf=(k,v)=>(NEFFFMT[k]||(x=>fmt(x,2)))(v);
+
+function neffVerdict(v){
+  if(!v.judged) return '<span class="mut">nothing could be judged yet</span>';
+  const cls=v.clean?'hi':v.core_failed.length?'lo':'mid';
+  return `<span class="pill ${cls}">${v.passed} of ${v.judged} pass</span>`
+    +(v.unjudged.length?`<span class="mut"> · ${v.unjudged.length} unjudged</span>`:'');
+}
+
+async function neffScreen(){
+  $('#main').innerHTML=skel(7);
+  const d=await get('/api/neff?market='+(STATE.market||'us'));
+  if(d.error){ $('#main').innerHTML=`<div class="card"><h2>Neff screen</h2>
+    <p class="mut">${esc(d.error)}</p></div>`; return; }
+  NEFF=d; drawNeff();
+}
+
+// --- the benchmark table -------------------------------------------------------
+// A cohort is whatever a stock is measured against: the whole market, or its own
+// sector. Both are rows in one table so the scope toggle changes what is listed and
+// nothing about how it is read.
+function cohortKeys(d){
+  return d.scope==='sector' ? ['', ...d.sectors.map(s=>s.cohort)] : [''];
+}
+function cohortsOf(d){
+  const mk={key:'',label:`All of ${MKT.label}`,n:d.rows.length,bm:d.benchmarks['']};
+  if(d.scope!=='sector') return [mk];
+  return [mk, ...d.sectors.map(s=>({key:s.cohort,label:s.label,n:s.n,
+                                    bm:d.benchmarks[s.cohort]||{}}))];
+}
+const qbm=(k,f)=>document.querySelector(`[data-nf="bm:${k}"][data-f="${f}"]`);
+// Where a pulled figure came from, in one glyph. `med` is the one that matters: it is
+// the median of your own holdings, which is not the market and must never look like it.
+const PULLTAG={yahoo:'live',file:'file',derived:'med'};
+function bmCell(co,f,val,ph,cls){
+  return `<input data-nf="bm:${esc(co.key)}" data-f="${esc(f)}" value="${esc(val??'')}"
+    placeholder="${esc(ph||'')}" class="bmi ${cls||''}" inputmode="decimal"
+    autocomplete="off" spellcheck="false"
+    aria-label="${esc(co.label)} ${esc(f)}">`;
+}
+function benchRow(co,d){
+  const b=co.bm||{}, p=neffPulled[co.key];
+  const val=(f,rate)=> (p && p[f]!=null) ? nshow(p[f],rate) : nshow(b[f],rate);
+  const txt=f=> (p && p[f]) ? p[f] : (b[f]||'');
+  const tag=f=>{
+    const sname=p&&p.sources&&p.sources[f]; if(!sname) return '';
+    return `<span class="src" data-tip="${esc((p.source_labels||{})[f]||sname)}">`
+      +`${esc(PULLTAG[sname]||sname)}</span>`;
+  };
+  const fell=d.scope==='sector'&&co.key&&!b.ready;
+  return `<tr>
+   <td class="txt"><b>${esc(co.label)}</b>
+     <div class="cname">${co.n} holding${co.n===1?'':'s'}${
+       co.key?(fell?' · no benchmark, falls back to the market':'')
+             :(d.scope==='sector'?' · the fallback':'')}</div></td>
+   <td class="txt">${bmCell(co,'label',txt('label'),p&&p.name||'name it','bmw')}</td>
+   <td class="txt">${bmCell(co,'proxy',txt('proxy'),'ETF symbol')}</td>
+   <td class="num">${bmCell(co,'pe',val('pe',false),'')}${tag('pe')}</td>
+   <td class="num">${bmCell(co,'yield',val('yield',true),'')}${tag('yield')}</td>
+   <td class="num">${bmCell(co,'growth',val('growth',true),'')}${tag('growth')}</td>
+   <td class="txt">${bmCell(co,'asof',txt('asof'),'YYYY-MM-DD')}</td>
+   <td class="num">${b.trr_ready?`<b>${fmt(b.total_return_ratio,2)}</b>`
+     :`<span class="miss" data-tip="${b.ready?'A P/E is enough for the relative-P/E test and a yield for the yield test, but the total return ratio needs all three. Growth is the one nothing can fetch.':'Nothing set yet.'}">—</span>`}
+     ${b.source?`<div class="cname">${esc(b.source)}</div>`:''}</td>
+   <td class="num" style="white-space:nowrap">
+     <button type="button" class="copy" data-npull="${esc(co.key)}">Pull</button>
+     <button type="button" class="copy" data-nbsave="${esc(co.key)}">Save</button></td>
+  </tr>`;
+}
+
+async function nfScope(sc){
+  const r=await post('/api/neff/save',{market:STATE.market,ticker:'',fields:{scope:sc}});
+  if(r.error){ neffErr=r.error; } else { NEFF=r; neffErr=''; }
+  drawNeff();
+}
+
+// Pull fills the boxes and saves nothing. The symbols come out of the DOM rather than
+// out of NEFF, so a proxy you have just typed and not yet saved is the one fetched.
+async function nfPull(key){
+  const keys = key==='*' ? cohortKeys(NEFF) : [key];
+  const symbols={};
+  keys.forEach(k=>{const el=qbm(k,'proxy'); if(el&&el.value.trim()) symbols[k]=el.value.trim();});
+  const note=$('#npullnote'); if(note) note.textContent='Fetching…';
+  const r=await post('/api/neff/propose',{market:STATE.market,keys,symbols});
+  if(r.error){ neffErr=r.error; return drawNeff(); }
+  const probs=[];
+  Object.entries(r.proposals||{}).forEach(([k,p])=>{
+    neffPulled[k]={...p, proxy:p.proxy||symbols[k]||null};
+    Object.values(p.problems||{}).forEach(x=>probs.push(x));
+  });
+  neffPullNote = probs.length ? probs[0]
+    : 'Filled in below — nothing is saved yet. Check them, then Save.';
+  drawNeff();
+}
+
+async function nfSaveBench(key){
+  const keys = key==='*' ? cohortKeys(NEFF) : [key];
+  const rates=neffRates(NEFF);
+  let last=null;
+  for(const k of keys){
+    const f=nfRead('bm:'+k,rates,NEFF.text_fields);
+    last=await post('/api/neff/save',{market:STATE.market,ticker:k,fields:f});
+    if(last&&last.error) break;
+    delete neffPulled[k];
+  }
+  if(last&&last.error){ neffErr=last.error; }
+  else { NEFF=last||NEFF; neffErr=''; neffPullNote=''; }
+  drawNeff();
+}
+
+function drawNeff(){
+  const d=NEFF, bm=d.benchmark, th=d.thresholds, sym=MKT.symbol;
+  const cohorts=cohortsOf(d);
+  // "Ready" enough to judge anything at all: a P/E alone runs the relative-P/E test.
+  const bmReady = bm.ready || cohorts.some(co=>co.bm&&co.bm.ready);
+  const bmPartial = bmReady && !cohorts.some(co=>co.bm&&co.bm.trr_ready);
+  const npick=(r,k)=>k==='ticker'?r.ticker
+    :k==='price'?r.inputs.price :k==='eps'?r.inputs.eps
+    :k==='passed'?r.verdict.passed :r[k];
+  const rows=d.rows.slice().sort((x,y)=>{
+    const A=npick(x,neffKey), B=npick(y,neffKey);
+    if(A==null&&B==null) return 0;
+    if(A==null) return 1; if(B==null) return -1;       // blanks sink, either direction
+    return typeof A==='string'?neffDir*A.localeCompare(B):neffDir*(A-B);
+  });
+  const th_=(k,l,tip)=>sortTh('nk',k,l,neffKey,neffDir,{cls:'num',tip});
+  const clean=d.rows.filter(r=>r.verdict.clean).length;
+
+  $('#main').innerHTML=`
+  ${neffErr?`<div class="banner">${esc(neffErr)}</div>`:''}
+  <div class="card full">
+   <div class="row" style="justify-content:space-between">
+     <h2 style="margin:0">Neff screen</h2>
+     <span class="count" data-tip="A clean pass means both of the two tests that are Neff’s own method ran and cleared, not just that nothing failed.">${clean} of ${d.rows.length} clear every rule</span></div>
+   <p class="note"><b>John Neff ran Windsor from 1964 to 1995</b> and beat the market by
+    about three points a year buying companies nobody wanted. Most of his method
+    collapses into one ratio — earnings growth plus dividend yield, divided by the P/E
+    you pay for them — and he aimed at roughly twice what the market offered on it.
+    This runs that arithmetic over the figures on file. It is a filter, not a
+    recommendation: a stock that clears every row below can still be a bad business,
+    and <b>step 4 is a forecast</b>, which is not the same kind of thing as the rest.</p>
+  </div>
+
+  <div class="card full" id="nbench">
+   <div class="row" style="justify-content:space-between">
+    <h2 style="margin:0">What you are measuring against</h2>
+    <span class="seg" id="nscope" role="group" aria-label="Benchmark scope">
+     <button type="button" data-sc="market" aria-pressed="${d.scope==='market'}">One market</button>
+     <button type="button" data-sc="sector" aria-pressed="${d.scope==='sector'}">Per sector</button>
+    </span>
+   </div>
+   <p class="note">${d.scope==='market'
+     ? `<b>Neff's own comparison.</b> He measured relative P/E against the whole market
+        and deliberately bought out-of-favour <i>industries</i> — so comparing a bank
+        only with other banks would price away the very thing he was looking for.`
+     : `<b>Not Neff's comparison, and sometimes the more useful one.</b> Utilities and
+        banks structurally trade near 12x while software sits near 30x, so a single
+        market multiple marks every bank a buy and no software company ever. Judging
+        each holding against its own sector asks which is cheap <i>for what it is</i>.
+        A sector with no benchmark falls back to the market's, and the row says so.`}</p>
+   ${d.scope==='sector'&&!d.sectors.length?`<div class="banner">
+     <b>Nothing in this market is classified into a sector</b>, so there is no peer
+     group to measure anything against and every holding falls back to the market row
+     below. Map your holdings under <code>ticker_sectors</code> in
+     <code>config.json</code> — <code>python3 app/classify_cli.py</code> lists what is
+     unclassified — and the sectors appear here.</div>`:''}
+   ${bmPartial?`<div class="banner">A P/E and a yield are set, so the relative-P/E and
+     yield tests run. <b>The total return ratio does not</b> — it needs a growth rate
+     as well, and that is the one figure no public source publishes for an index.
+     Put your own in the Growth column, or take the median of your holdings with
+     <b>Pull</b>.</div>`:''}
+   ${bmReady?'':`<div class="banner">Steps 2, 5 and 6 compare a stock with something,
+     and this dashboard does not know which index you measure against or what it
+     currently costs. Fill one in below — <b>Pull</b> fetches a P/E and a yield from
+     any ETF that tracks it — or set <code>neff.benchmarks.${esc(d.market)}</code> in
+     <code>config.json</code>. Until then the three relative rules stay unjudged
+     rather than guessing.</div>`}
+   <div class="wrap"><table id="nbtab"><thead><tr>
+     <th class="txt">Cohort</th><th class="txt">Index</th><th class="txt">Proxy</th>
+     <th class="num">P/E</th><th class="num">Yield %</th><th class="num">Growth %</th>
+     <th class="txt">As of</th><th class="num">TRR</th><th></th>
+   </tr></thead><tbody>
+   ${cohorts.map(co=>benchRow(co,d)).join('')}
+   </tbody></table></div>
+   <div class="nfg" style="margin-top:12px">
+    <button type="button" class="act ghost" data-npull="*">Pull every proxy</button>
+    <button type="button" class="act" data-nsaveall="1">Save all</button>
+    <span class="lbl" id="npullnote">${esc(neffPullNote)}</span>
+   </div>
+   <p class="note"><b>Pull</b> reads the proxy's P/E and dividend yield — from this
+    database first, then from Yahoo. An index itself carries neither: Yahoo gives
+    <code>^GSPC</code> and <code>^NSEI</code> a price and nothing else, so name the ETF
+    that tracks it instead. <b>Growth is fetchable from nowhere</b> — no public source
+    publishes a forward earnings rate for an index — so it falls back to the median of
+    your own holdings in that cohort, which is a different thing and is marked
+    <span class="src">med</span> wherever it is used. Pulled figures go into the boxes
+    and are not saved until you say so. What you save here lives in the database and
+    wins over <code>config.json</code>, because an index multiple moves every week.</p>
+  </div>
+
+  <div class="card full">
+   <div class="wrap"><table id="ntab"><thead><tr>
+     ${sortTh('nk','ticker','Holding',neffKey,neffDir,{cls:''})}
+     ${th_('price','Price')}
+     ${th_('eps','EPS')}
+     ${th_('pe','P/E','Price divided by trailing EPS — step 1')}
+     ${th_('relative_pe','Rel P/E','The stock’s P/E as a percentage of the market’s — step 2')}
+     ${th_('dividend_yield','Yield')}
+     ${th_('eps_growth','Growth')}
+     ${th_('total_return_ratio','TRR','(growth% + yield%) ÷ P/E — Neff’s own measure')}
+     ${th_('trr_vs_market','vs mkt')}
+     ${th_('passed','Rules')}
+   </tr></thead><tbody>
+   ${rows.length?rows.map(r=>{
+     const open=neffOpen===r.ticker, i=r.inputs, v=r.verdict;
+     const cell=(val,f,fmr)=>`<td class="num">${val==null?'<span class="miss">—</span>':fmr(val)}</td>`;
+     return `<tr class="vrow${open?' on':''}">
+      <td><button type="button" class="link" data-nt="${esc(r.ticker)}"
+        aria-expanded="${open}">${esc(r.ticker)}</button>
+        ${r.held?'':'<span class="src" data-tip="Not in your portfolio — you added it to the screen.">watch</span>'}
+        ${r.caveats.length?`<span class="flag" data-tip="${esc(r.caveats.join(' · '))}">†</span>`:''}
+        ${r.benchmark_fallback?`<span class="flag" data-tip="No benchmark for ${esc(r.sector_label||'this sector')}, so the market's is standing in.">◦</span>`:''}
+        ${r.name?`<div class="cname">${esc(r.name)}</div>`:''}</td>
+      <td class="num">${i.price==null?'<span class="miss">—</span>':usd(i.price,2)}${nyours(r,'price')}</td>
+      <td class="num">${i.eps==null?'<span class="miss">—</span>':usd(i.eps,2)}${nyours(r,'eps')}</td>
+      ${cell(r.pe,'pe',v2=>fmt(v2,1))}
+      ${cell(r.relative_pe,'relative_pe',v2=>pct(v2,0))}
+      ${cell(r.dividend_yield,'dividend_yield',v2=>pct(v2,2))}
+      <td class="num">${r.eps_growth==null?'<span class="miss">—</span>':pct(r.eps_growth,1)}${nyours(r,'growth')}</td>
+      ${cell(r.total_return_ratio,'total_return_ratio',v2=>fmt(v2,2))}
+      ${cell(r.trr_vs_market,'trr_vs_market',v2=>fmt(v2,2)+'×')}
+      <td class="num">${v.judged?`<span class="${v.clean?'pos':v.core_failed.length?'neg':'mut'}">${v.passed}/${v.judged}</span>`:'<span class="miss">—</span>'}</td>
+     </tr>`+(open?`<tr class="det"><td colspan="10"><div class="detwrap">
+       <div class="row" style="justify-content:space-between;align-items:baseline">
+        <b>${esc(r.name||r.ticker)}</b>${neffVerdict(v)}</div>
+       <p class="note" style="margin-top:0">Measured against
+        <b>${esc(r.benchmark_label||(r.benchmark_key?r.benchmark_key.slice(1).toLowerCase():'the market'))}</b>${
+         r.benchmark_fallback?` — this sector has no benchmark of its own, so the
+         market's stands in. Give <b>${esc(r.sector_label||'it')}</b> one above and the
+         relative tests change.`:''}${
+         d.scope==='sector'&&!r.benchmark_fallback&&r.benchmark_key
+           ?' — its own sector, not the market.':''}</p>
+       ${neffSteps(r,d.benchmarks[r.benchmark_key]||bm,sym)}
+       ${neffRules(r,nfmtOf)}
+       ${r.caveats.length?`<p class="note">${r.caveats.map(x=>'† '+esc(x)).join('<br>')}</p>`:''}
+       <p class="note">Where each figure came from —
+        ${Object.entries(r.sources).filter(([,s])=>s)
+          .map(([f,s])=>`<b>${esc(f)}</b> ${esc(s)}`).join(' · ')||'nothing on file'}.</p>
+       <div class="nfg">${neffRowFields(r)}
+        <button type="button" class="act" data-nsave="${esc(r.ticker)}">Recalculate</button>
+        <button type="button" class="act ghost" data-nclear="${esc(r.ticker)}">Clear what I typed</button>
+       </div>
+       <p class="note">A box shows only what you typed; the grey figure behind it is
+        what the screen worked out for itself. Anything you type wins over the data and
+        is remembered — emptying the box puts that figure back to whatever is on file.</p>
+      </div></td></tr>`:'');
+   }).join(''):`<tr><td colspan="10" class="empty">Nothing to screen in this market yet.
+     <b>Add a stock below</b> — you do not have to own it.</td></tr>`}
+   </tbody></table></div>
+   <p class="note">† something about the row needs saying — hover it. ‡ one of the two
+    tests that are Neff's method rather than hygiene around it. A dash is a figure that
+    is not on file, or a rule with no benchmark to judge it against; neither is a fail,
+    and the Rules column counts only what could actually be judged.</p>
+  </div>
+
+  <div class="card" id="nadd">
+   <div class="row" style="justify-content:space-between">
+    <h2 style="margin:0">Screen a stock</h2>
+    <button type="button" class="act ghost" id="ntoggle">${neffAdd?'Close':'Add a stock'}</button>
+   </div>
+   ${neffAdd?`<p class="note">Any symbol, held or not. Whatever you leave blank is
+     filled from the figures on file if this dashboard has them, and left out of the
+     arithmetic if it does not — nothing is invented to fill a gap.</p>
+    <div class="nfg">
+     ${nfInput('add','ticker','Symbol','','e.g. the ticker')}
+     ${neffFormFields('add')}
+     <button type="button" class="act" id="naddgo">Screen it</button>
+    </div>`:''}
+  </div>
+
+  <div class="card"><h2>What each rule asks</h2>
+   <table><tbody>${d.rules.map(x=>`<tr>
+     <td class="txt" style="width:230px"><b>${esc(x.label)}</b>${x.core?' ‡':''}
+       <div class="mut">${esc(x.need)}</div></td>
+     <td class="mut txt">${esc(x.why)}</td></tr>`).join('')}</tbody></table>
+   <p class="note"><b>And two Neff looked for that no formula tests:</b></p>
+   <ul class="note" style="margin-top:4px">${d.untestable.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>
+   <p class="note">The thresholds are Neff's own where he gave one, and yours to change
+    under <code>neff</code> in <code>config.json</code> — currently
+    P/E floor <b>${fmt(th.pe_floor,0)}</b>,
+    relative P/E <b>${pct(th.rel_pe_low,0)}–${pct(th.rel_pe_high,0)}</b>,
+    growth above <b>${pct(th.min_growth,0)}</b>,
+    total return at <b>${fmt(th.trr_multiple,0)}×</b> the market's,
+    ROE ${th.min_roe==null?'<b>off</b>':`above <b>${pct(th.min_roe,0)}</b>`}.
+    Growth above <b>${pct(th.max_growth,0)}</b> is flagged rather than failed: Neff
+    distrusted it, but distrust is not a rule.</p>
+  </div>
+
+  ${d.not_applicable.length?`<div class="card"><h2>Not applicable</h2>
+   <p class="mut">${d.not_applicable.map(r=>esc(r.ticker)).join(', ')} — a fund,
+    commodity or crypto holding has no earnings growth of its own, so the ratio at the
+    centre of this screen says nothing about it.</p></div>`:''}`;
+
+  $('#ntab').onclick=e=>{
+    const sb=e.target.closest('button.sort');
+    if(sb){ const k=sb.dataset.nk;
+      if(k===neffKey) neffDir=-neffDir; else { neffKey=k; neffDir=k==='ticker'?1:-1; }
+      setPref('neffKey',neffKey); setPref('neffDir',neffDir); return drawNeff(); }
+    const tb=e.target.closest('[data-nt]');
+    if(tb){ neffOpen = neffOpen===tb.dataset.nt ? null : tb.dataset.nt; return drawNeff(); }
+    const sv=e.target.closest('[data-nsave]');
+    if(sv) return nfSave(sv.dataset.nsave,'row');
+    const cl=e.target.closest('[data-nclear]');
+    if(cl) return nfClear(cl.dataset.nclear);
+  };
+  $('#nbench').onclick=e=>{
+    const sc=e.target.closest('[data-sc]');
+    if(sc) return sc.dataset.sc===d.scope?null:nfScope(sc.dataset.sc);
+    const pl=e.target.closest('[data-npull]'); if(pl) return nfPull(pl.dataset.npull);
+    const sv=e.target.closest('[data-nbsave]'); if(sv) return nfSaveBench(sv.dataset.nbsave);
+    if(e.target.closest('[data-nsaveall]')) return nfSaveBench('*');
+  };
+  $('#ntoggle').onclick=()=>{ neffAdd=!neffAdd; drawNeff(); };
+  if($('#naddgo')) $('#naddgo').onclick=nfAdd;
+}
+
+// Removing a stock you added and clearing the overrides on one you hold are the same
+// stored row, so they are the same call. What differs is what is left behind: a
+// holding goes back to the figures on file, a watchlist entry has nothing to go back
+// to and leaves the screen.
+async function nfClear(ticker){
+  const r=await post('/api/neff/remove',{market:STATE.market,ticker});
+  if(r.error){ neffErr=r.error; } else { NEFF=r; neffErr=''; neffOpen=null; }
+  drawNeff();
+}
+
+async function nfAdd(){
+  const el=document.querySelector('[data-nf="add"][data-f="ticker"]');
+  const t=(el?.value||'').trim().toUpperCase();
+  if(!t){ neffErr='Give the stock a symbol — it is the only field this needs.';
+    return drawNeff(); }
+  const rates=neffRates(NEFF);
+  const f=nfRead('add',rates,NEFF.text_fields); delete f.ticker;
+  const r=await post('/api/neff/save',{market:STATE.market,ticker:t,fields:f});
+  if(r.error){ neffErr=r.error; }
+  else { NEFF=r; neffErr=''; neffAdd=false; neffOpen=t; }
+  drawNeff();
+}
+
 async function fund(){
   if(fundView==='matrix'){
     $('#main').innerHTML=`<div class="card full"><div class="row" style="justify-content:space-between">
@@ -1374,8 +2184,14 @@ async function syncv(){
     fundamentals:{title:`Fundamentals refresh — ${MKT.label}`,
       short:'fundamentals',cadence:'run weekly',
       desc:'Refreshes company metrics for every holding, using the metric set that matters for '+
-           'each sector. Fills the “not loaded” rows on the Fundamentals tab.'}};
-  const meta=META[k];
+           'each sector. Fills the “not loaded” rows on the Fundamentals tab.'},
+    valuations:{title:`Intrinsic-value inputs — ${MKT.label}`,
+      short:'valuations',cadence:'run after each earnings season',
+      desc:'Pulls three fiscal years of operating cash flow, capex, pre-tax income, '+
+           'depreciation, diluted EPS and diluted shares from the latest annual filing. '+
+           'These are what the Intrinsic value tab computes from; without them it '+
+           'withholds the figure rather than guessing.'}};
+  const meta=META[k]||META.daily;
   const [pr,co,bk]=await Promise.all([get('/api/sync/prompt?kind='+k+'&market='+STATE.market),get('/api/costs'),
                                      get('/api/backups')]);
   $('#main').innerHTML=`
@@ -1391,6 +2207,7 @@ async function syncv(){
     <span class="seg">
      <button data-k="daily" aria-pressed="${k==='daily'}">Daily delta</button>
      <button data-k="fundamentals" aria-pressed="${k==='fundamentals'}">Fundamentals</button>
+     <button data-k="valuations" aria-pressed="${k==='valuations'}">Intrinsic value</button>
     </span></div>
    <div class="prhead"><b>${meta.title}</b><span class="mut">${meta.cadence}</span></div>
    <p class="mut" style="margin:8px 0 10px">${meta.desc}</p>
