@@ -63,7 +63,7 @@ Every tab has something to show:
 |---|---|
 | **Daily buys**, **Dividends** | a weekly BIGFUND purchase, and dividends over three years |
 | **Plan** | targets for most holdings |
-| **Regular investing** | monthly plans in both markets, one with a clear cheapest day (invented) |
+| **Regular investing** | monthly plans in both markets, one with a clear cheapest day (invented); set a limit to share trading days |
 | **Research** | limits, theses with price levels, one review that is due, decisions, results dates |
 | **Intrinsic value**, **Neff**, **Lynch** | four years of invented company figures and a benchmark |
 | **Followed, not owned** | SODACO and TRUSTCO |

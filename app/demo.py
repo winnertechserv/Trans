@@ -28,7 +28,7 @@ WRITES = {"/api/neff/save", "/api/neff/propose", "/api/neff/remove", "/api/watch
           "/api/lynch/save", "/api/thesis/save", "/api/decisions/add",
           "/api/decisions/delete", "/api/research/limits", "/api/plan/targets",
           "/api/plan/contribute", "/api/invest/save",
-          "/api/invest/remove", "/api/analysis/estimate", "/api/costs/estimate"}
+          "/api/invest/remove", "/api/invest/fit", "/api/analysis/estimate", "/api/costs/estimate"}
 
 _lock = threading.Lock()
 

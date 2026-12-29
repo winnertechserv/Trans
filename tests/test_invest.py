@@ -39,7 +39,7 @@ class Saving(unittest.TestCase):
     def test_bad_input_is_refused_and_nothing_is_written(self):
         with TempDB() as db:
             for f in ({"amount": 0}, {"amount": "nan"}, {"amount": "inf"}, {"amount": "x"}, {},
-                      {"amount": 5, "times": 3}, {"amount": 5, "day": 29}, {"amount": 5, "day": 1.5}):
+                      {"amount": 5, "times": 5}, {"amount": 5, "day": 29}, {"amount": 5, "day": 1.5}):
                 with self.subTest(f=f):
                     self.assertTrue(I.save_row(db.conn, "us", "FUNDX", f))
             self.assertTrue(I.save_row(db.conn, "us", "", {"amount": 5}))
@@ -122,6 +122,102 @@ class BestDays(unittest.TestCase):
         self.assertIsNone(I.best_days(I.Closes(daily(years=1))))
 
 
+def job(ticker, amount=100, times=1, own=(1,), cheap=()):
+    """One holding whose `cheap` days were 1% below the rest."""
+    return {"ticker": ticker, "amount": amount, "times": times, "own": list(own),
+            "diffs": [-0.01 if d in cheap else 0.0 for d in range(1, 29)] if cheap else None}
+
+
+class Fit(unittest.TestCase):
+    def test_never_more_days_than_asked_and_never_a_holding_left_out(self):
+        rnd = random.Random(3)
+        rows = [{**job(f"T{i}", 50 + i, 1 + i % 4), "diffs": [rnd.gauss(0, .002) for _ in range(28)]}
+                for i in range(12)]
+        for n in range(1, 9):
+            got = I.fit(rows, n)
+            with self.subTest(n=n):
+                self.assertLessEqual(len({d for ds in got.values() for d in ds}), n)
+                for r in rows:
+                    self.assertEqual(len(got[r["ticker"]]), min(r["times"], n))
+
+    def test_a_day_both_find_cheap_beats_each_ones_own_best(self):
+        a, b = job("A", cheap=(5, 12)), job("B", cheap=(12, 20))
+        self.assertEqual(I.fit([a, b], 1), {"A": [12], "B": [12]})
+
+    def test_the_bigger_amount_decides_when_they_disagree(self):
+        a, b = job("A", 900, cheap=(5,)), job("B", 100, cheap=(20,))
+        self.assertEqual(I.fit([a, b], 1)["B"], [5])
+        self.assertEqual(I.fit([a, b], 2), {"A": [5], "B": [20]})
+
+    def test_twice_a_month_is_never_two_days_running(self):
+        d = I.fit([job("A", times=2, cheap=(20, 21))], 2)["A"]
+        self.assertGreaterEqual(I._apart(tuple(d)), 7)
+
+    def test_no_history_takes_the_nearest_shared_day(self):
+        got = I.fit([job("A", 900, cheap=(5,)), job("B", 900, cheap=(20,)), job("C", 1, own=(18,))], 2)
+        self.assertEqual(got["C"], [20])
+
+    def test_moving_a_day_at_a_time_finds_what_trying_them_all_does(self):
+        import itertools
+        rnd = random.Random(7)
+        rows = [{**job(f"T{i}", 100), "diffs": [rnd.gauss(0, .002) for _ in range(28)]} for i in range(6)]
+        cost = lambda ds: sum(min(r["diffs"][d - 1] for d in ds) for r in rows)
+        best = min(cost(s) for s in itertools.combinations(range(1, 29), 4) if I._apart(s) >= 3)
+        got = {d for ds in I.fit(rows, 4).values() for d in ds}
+        self.assertLess(abs(cost(got) - best), abs(best) * 0.1)
+
+
+class TradingDays(unittest.TestCase):
+    def plan(self, db):
+        for i, t in enumerate(("FUNDX", "SHOPX", "BANKX")):
+            I.save_row(db.conn, "us", t, {"amount": 120, "times": 2, "day": 1 + 4 * i})
+        return I.view(db.conn, "us")
+
+    def test_a_limit_only_proposes_until_it_is_applied(self):
+        with TempDB() as db:
+            self.assertEqual(self.plan(db)["trade"], {"limit": 0, "days": [1, 5, 9, 15, 19, 23], "fit": None})
+            I.save_dials(db.conn, "us", {"trade_days": 2})
+            t = I.view(db.conn, "us")["trade"]
+            self.assertEqual((len(t["days"]), len(t["fit"]["days"])), (6, 2))
+            self.assertIsNone(I.apply_fit(db.conn, "us"))
+            v = I.view(db.conn, "us")
+            self.assertEqual((v["trade"]["days"], v["trade"]["fit"], v["monthly"]), (t["fit"]["days"], None, 360))
+
+    def test_no_limit_brings_back_their_own_days(self):
+        with TempDB() as db:
+            before = self.plan(db)["trade"]["days"]
+            I.save_dials(db.conn, "us", {"trade_days": 1}); I.apply_fit(db.conn, "us")
+            r = I.view(db.conn, "us")["rows"][0]
+            self.assertEqual((r["times"], r["each"]), (1, 120))
+            I.save_dials(db.conn, "us", {"trade_days": 3})        # more days: twice again
+            self.assertFalse(any(r["fewer"] for r in I.view(db.conn, "us")["trade"]["fit"]["rows"]))
+            I.save_dials(db.conn, "us", {"trade_days": 0})
+            self.assertEqual(I.view(db.conn, "us")["trade"]["days"], before)
+
+    def test_new_prices_do_not_reopen_it_but_a_new_holding_does(self):
+        with TempDB() as db:
+            self.plan(db); I.save_dials(db.conn, "us", {"trade_days": 2}); I.apply_fit(db.conn, "us")
+            for t, dip in (("FUNDX", (20, 21)), ("SHOPX", (11, 12))):
+                store(db.conn, t, daily(dip=dip))
+            self.assertIsNone(I.view(db.conn, "us")["trade"]["fit"])
+            I.save_row(db.conn, "us", "NEWCO", {"amount": 5, "day": 28})
+            self.assertEqual(len(I.view(db.conn, "us")["trade"]["fit"]["days"]), 2)
+
+    def test_changing_an_amount_keeps_the_shared_days_and_a_day_does_not(self):
+        with TempDB() as db:
+            self.plan(db); I.save_dials(db.conn, "us", {"trade_days": 1}); I.apply_fit(db.conn, "us")
+            I.save_row(db.conn, "us", "FUNDX", {"amount": 60})
+            self.assertTrue(I.saved(db.conn, "us")[0]["FUNDX"]["mask"])
+            I.save_row(db.conn, "us", "FUNDX", {"day": 9})
+            self.assertEqual(I.saved(db.conn, "us")[0]["FUNDX"], {"amount": 60.0, "times": 1, "day": 9})
+
+    def test_a_bad_limit_is_refused(self):
+        with TempDB() as db:
+            for v in (-1, 9, 2.5, "x"):
+                self.assertTrue(I.save_dials(db.conn, "us", {"trade_days": v}))
+            self.assertTrue(I.apply_fit(db.conn, "us"))
+
+
 class Replay(unittest.TestCase):
     def test_flat_prices_return_what_went_in(self):
         r = I.replay(I.Closes(daily(drift=0, noise=0)), 100, [1, 15])
@@ -153,7 +249,7 @@ class Prices(unittest.TestCase):
             store(db.conn, "FUNDX", daily(dip=(20, 21, 22)))
             I.save_row(db.conn, "us", "FUNDX", {"amount": 100, "times": 2})
             r = I.view(db.conn, "us")["rows"][0]
-            self.assertEqual(set(r["study"]["best"]), {1, 2, 4})
+            self.assertEqual(set(r["study"]["best"]), {1, 2, 3, 4})
             self.assertEqual(r["replay"]["months"], 60)
             self.assertGreater(r["study"]["best"][2]["replay"]["worth"], 0)
 

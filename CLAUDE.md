@@ -295,6 +295,9 @@ regenerates them on every start; if you need them sooner, run `python3 app/sync.
   both halves of the history. Never drop the "could be chance" label or present a best
   day as a prediction. The growth rate on that tab is the user's assumption; never
   replace it with a ticker's own past growth.
+- **Fitting a plan to fewer trading days never moves it unasked** (`invest.fit`). The limit
+  shows a proposal; only the button saves it, as a `mask` beside the row's own `times` and
+  `day`, so "No limit" restores what the user chose. Newer prices alone never reopen it.
 - **A results date is usually Yahoo's guess.** `next_earnings_est` says so and the screen
   must too. Many smaller companies have none; that is not the same as none due.
 - **The watchlist is shared** (`app/watch.py`, screen `'watch'` in `screen_inputs`) by

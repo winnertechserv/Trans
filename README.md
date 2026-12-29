@@ -112,7 +112,7 @@ down, and what you decided. No score, and no advice.
 | **Dividends** | lifetime total, by year, by ticker |
 | **Analysis** | sector exposure, concentration, the sub-1% tail, capital deployed by month/quarter/year |
 | **Plan** | a target share for each holding, how far off you are, and how to split new money |
-| **Regular investing** | a set amount per ticker every month, once, twice or four times: what the portfolio could become, what the same plan would have done, and which days of the month were cheapest |
+| **Regular investing** | a set amount per ticker every month, one to four times, on as few days as you like: what the portfolio could become, what the same plan would have done, and which days of the month were cheapest |
 | **Fundamentals** | three-way compare, or every stock against every metric in one grid |
 | **Intrinsic value** | owner earnings four ways, with the assumptions behind every figure |
 | **Neff screen** | John Neff's low-P/E filter, step by step — and the one tab you can type into: screen any stock, held or not, against the whole market or against its own sector |

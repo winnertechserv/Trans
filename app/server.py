@@ -230,6 +230,10 @@ class H(BaseHTTPRequestHandler):
                 mk = MK.get(body.get("market"))["key"]
                 IV.remove(c, mk, body.get("ticker"))
                 return self._json({**IV.view(c, mk), "ok": True})
+            if u.path == "/api/invest/fit":
+                mk = MK.get(body.get("market"))["key"]
+                err = IV.apply_fit(c, mk)
+                return self._json({**IV.view(c, mk), "ok": not err, "error": err})
             if u.path == "/api/invest/refresh":
                 mk = MK.get(body.get("market"))["key"]
                 problems = IV.refresh(c, mk)

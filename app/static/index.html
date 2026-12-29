@@ -234,6 +234,8 @@ a[data-tip],button[data-tip]{cursor:pointer}
 .key.line::before{width:18px;height:0;border-radius:2px;border-top:2.5px solid var(--c);background:none}
 .key.line.dash::before{border-top-style:dashed}
 .key.pt::before{border-radius:50%}
+#ivtrade .ivbuy{text-align:left;padding-left:40px}
+@media(max-width:760px){#ivtrade .ivbuy{padding-left:0}}
 .ivbest{display:inline-flex;align-items:center;gap:12px;text-align:right} .ivbest small{display:block;font-size:13px;color:var(--mut)} .ivt td select[data-iv=day]{width:176px} .ivt .hold .cname,.ivt .hold .fname{max-width:150px;overflow:hidden;text-overflow:ellipsis} .ivt td .tag{font-size:12px;font-weight:400}
 @media (max-width:820px){.ivbest{text-align:left} .ivt td select,.ivt td .num-in{width:100%!important}
   .fold.ivt td:first-child,.fold.ivt td[data-l="Cheapest day"]{grid-column:1/-1} .fold.ivt td[data-l="On the"]{grid-column:span 2;order:1} .fold.ivt td[data-l=""]{order:2;align-self:end} .fold.ivt td[data-l="Cheapest day"]{order:3}}
@@ -2148,10 +2150,10 @@ function planRender(d){
 // ── Regular investing ───────────────────────────────────────────────────────────────
 // A set amount into each ticker every month. Every change is saved as it is made and the
 // page is drawn again from the reply, so what is on screen is always what is on file.
-const TIMES_WORD={1:'Once',2:'Twice',4:'4 times'};
+const TIMES_WORD={1:'Once',2:'Twice',3:'3 times',4:'4 times'};
 const nth=n=>n+(n%100>10&&n%100<14?'th':['th','st','nd','rd'][n%10]||'th');
-const nths=ds=>ds.map(nth).join(ds.length>2?', ':' and ');
-const daySets=t=>Array.from({length:28/t},(_,i)=>Array.from({length:t},(_,j)=>i+1+j*28/t));
+const nths=ds=>ds.length>2?ds.slice(0,-1).map(nth).join(', ')+' and '+nth(ds[ds.length-1]):ds.map(nth).join(' and ');
+const daySets=t=>{ const n=Math.floor(28/t); return Array.from({length:n},(_,i)=>Array.from({length:t},(_,j)=>i+1+j*n)); };
 let investPick=null, investTried={};
 
 async function investTab(){
@@ -2193,8 +2195,8 @@ function investRender(d){
     return `<span class="ivbest"><span>${nths(b.days)}<small>${b.clear?'Clear pattern':'Could be chance'}</small></span>`+(same(b.days,r.days)?'<span class="mut">In use</span>':`<button type="button" class="act ghost" data-use="${esc(r.ticker)}" data-day="${b.days[0]}" data-ik="u:${esc(r.ticker)}" aria-label="Use ${esc(nths(b.days))} for ${esc(nm(r))}">Use</button>`)+'</span>'; };
   const row=r=>`<tr><td>${hold({...resOf(r.ticker),ticker:r.ticker,name:r.name||resOf(r.ticker).name},r.held?'':'<span class="tag">Not held now</span>')}</td>
     <td data-l="Each month"><input class="num-in" type="number" min="0" step="any" inputmode="decimal" value="${r.amount}" data-iv="amount" data-t="${esc(r.ticker)}" data-ik="a:${esc(r.ticker)}" aria-label="Amount each month for ${esc(nm(r))}"></td>
-    <td data-l="How often"><select data-iv="times" data-t="${esc(r.ticker)}" data-ik="t:${esc(r.ticker)}" aria-label="How often to buy ${esc(nm(r))}">${opts([1,2,4].map(k=>[k,TIMES_WORD[k]]),r.times)}</select></td>
-    <td data-l="On the"><select data-iv="day" data-t="${esc(r.ticker)}" data-ik="d:${esc(r.ticker)}" aria-label="Day of the month for ${esc(nm(r))}">${opts(daySets(r.times).map(s=>[s[0],nths(s)]),r.days[0])}</select></td>
+    <td data-l="How often"><select data-iv="times" data-t="${esc(r.ticker)}" data-ik="t:${esc(r.ticker)}" aria-label="How often to buy ${esc(nm(r))}">${opts([1,2,3,4].map(k=>[k,TIMES_WORD[k]]),r.times)}</select></td>
+    <td data-l="On the"><select data-iv="day" data-t="${esc(r.ticker)}" data-ik="d:${esc(r.ticker)}" aria-label="Day of the month for ${esc(nm(r))}">${opts([...(daySets(r.times).some(s=>same(s,r.days))?[]:[['',nths(r.days)]]),...daySets(r.times).map(s=>[s[0],nths(s)])],daySets(r.times).some(s=>same(s,r.days))?r.days[0]:'')}</select></td>
     <td data-l="Each time">${usd(r.each,r.each%1?2:0)}</td><td data-l="Cheapest day">${bestCell(r)}</td>
     <td data-l=""><button type="button" class="act ghost" data-rm="${esc(r.ticker)}" aria-label="Remove ${esc(nm(r))}">Remove</button></td></tr>`;
   const mix=[...rows.map(r=>({...r,n:hold({...resOf(r.ticker),ticker:r.ticker,name:r.name||resOf(r.ticker).name}),in:r.amount*12*y})),...(d.rest.count?[{n:`<b>Everything else</b><div class="cname">${plural(d.rest.count,'holding')}, nothing added</div>`,value:d.rest.value,weight:d.rest.weight,then:d.rest.then,then_weight:d.rest.then_weight,in:0}]:[])];
@@ -2215,7 +2217,8 @@ function investRender(d){
       <input id="ivtk" type="text" placeholder="Ticker" style="width:140px" autocomplete="off" spellcheck="false" autocapitalize="characters" aria-label="Ticker"${d.choices.length?' hidden':''}>
       <input id="ivamt" class="num-in" style="width:140px" type="number" min="0" step="any" inputmode="decimal" placeholder="A month" aria-label="Amount each month"><button class="act">Add</button></form>
      <p class="note">The amount is for the whole month. Buying twice a month puts half in each time. If the market is shut that day, it means the next day it opens.</p></section>
-   ${rows.length?`<section class="card s12" id="ivdays"></section>
+   ${rows.length?`<section class="card s12 fold" id="ivtrade">${tradeDays(d,nm)}</section>
+   <section class="card s12" id="ivdays"></section>
    <section class="card s12 fold"><h2>Your portfolio, now and in ${plural(y,'year')}</h2>
      <div class="wrap"><table><thead class="plain"><tr><th>Holding</th><th>In ${plural(y,'year')}</th><th>Now</th><th>You add</th><th>Share now</th><th>Share then</th></tr></thead><tbody>
      ${mix.map(r=>`<tr><td>${r.n}</td><td class="lead">${usdc(r.then)}</td><td data-l="Now">${usdc(r.value)}</td><td data-l="You add">${r.in?usdc(r.in):miss()}</td><td data-l="Share now">${pct(r.weight,1)}</td><td data-l="Share then">${pct(r.then_weight,1)}</td></tr>`).join('')}</tbody></table></div></section>
@@ -2236,11 +2239,30 @@ function investRender(d){
   main.querySelectorAll('[data-dial]').forEach(e=>e.onchange=()=>investSend('/api/invest/save',{fields:{[e.dataset.dial]:e.value}}));
   main.querySelectorAll('[data-use]').forEach(e=>e.onclick=()=>investSend('/api/invest/save',{ticker:e.dataset.use,fields:{day:e.dataset.day}}));
   main.querySelectorAll('[data-rm]').forEach(e=>e.onclick=()=>investSend('/api/invest/remove',{ticker:e.dataset.rm}));
+  const go=$('#ivfit'); if(go) go.onclick=async()=>{ if(await investSend('/api/invest/fit',{})) $('#ivlimit')?.focus(); };
   $('#ivsel').onchange=e=>{ $('#ivtk').hidden=!!e.target.value; if(!e.target.value) $('#ivtk').focus(); };
   $('#ivadd').onsubmit=e=>{ e.preventDefault(); const t=$('#ivsel').value||$('#ivtk').value.trim().toUpperCase(), a=$('#ivamt').value;
     if(!t) return $('#ivtk').focus(); if(!(a>0)) return $('#ivamt').focus();
     delete investTried[t]; investPick=t; investSend('/api/invest/save',{ticker:t,fields:{amount:a}}); };
   if(f) [...main.querySelectorAll('[data-ik]')].find(e=>e.dataset.ik===f)?.focus();
+}
+
+// How many days a month to trade. Choosing a number shows the plan moved onto that many
+// shared days; nothing is saved until the button is pressed.
+function tradeDays(d,nm){
+  const t=d.trade, n=t.days.length, f=t.fit, by=x=>d.rows.find(r=>r.ticker===x.ticker), src=f?f.rows:d.rows, days=f?f.days:t.days;
+  const pick=`<div class="ctl"><div><label class="lbl" for="ivlimit">Most days you want to trade in a month</label><select id="ivlimit" data-dial="trade_days" data-ik="limit"><option value="0">No limit</option>${[1,2,3,4,5,6,7,8].map(k=>`<option value="${k}"${k===t.limit?' selected':''}>${plural(k,'day')}</option>`).join('')}</select></div></div>`;
+  const table=()=>`<div class="wrap"><table><thead class="plain"><tr><th>Day</th><th>Total</th><th class="ivbuy">What to buy</th></tr></thead><tbody>${days.map(day=>{ const on=src.filter(r=>r.days.includes(day)), sum=on.reduce((a,r)=>a+r.each,0);
+    return `<tr><td><b>${nth(day)}</b></td><td class="lead">${usd(sum)}</td><td data-l="Buy" class="ivbuy">${on.map(r=>`${esc(nm(by(r)))} ${usd(r.each)}`).join('<br>')}</td></tr>`; }).join('')}</tbody></table></div>`;
+  if(!f) return `<div class="card-head"><h2>You would trade on ${plural(n,'day')} a month</h2></div>${pick}
+    ${t.limit?table():`<p class="mut">That is the ${nths(t.days)}.${n>1?' Choose fewer, and every holding moves onto the cheapest days they can share.':''}</p>`}`;
+  const gap=f.diff==null?null:f.diff-f.was, side=v=>`${pct(Math.abs(v),2)} ${v<0?'below':'above'}`, cut=f.rows.filter(r=>r.fewer);
+  return `<div class="card-head"><h2>${n===days.length?`A different ${plural(n,'day')}`:`${plural(n,'day')} could become ${days.length}`}: the ${nths(days)}</h2></div>${pick}
+    ${table()}
+    ${gap==null?'<p>None of these has two full years of past prices, so the days are the closest to the ones you use now.</p>'
+      :`<p>In the past, prices on these days were ${side(f.diff)} the prices around them, against ${side(f.was)} on the days you use now. On ${usd(d.monthly)} a month that is about ${usd(Math.abs(gap)*d.monthly,2)} ${gap<=0?'better':'worse'}. Differences this small can be chance.</p>`}
+    <div><button type="button" class="act" id="ivfit">Use these days</button></div>
+    <p class="note">The same amount goes in every month.${cut.length?` ${cut.length===1?esc(nm(by(cut[0])))+' buys':cut.length+' holdings buy'} less often, with more each time.`:''}${gap!=null&&f.unknown?` ${plural(f.unknown,'holding')} without two years of prices ${f.unknown===1?'takes':'take'} the nearest shared day.`:''} Choose No limit to go back to your own days.</p>`;
 }
 
 // One ticker's month: how each day's price compared with the prices around it.
