@@ -1,0 +1,4 @@
+#!/bin/sh
+# Refuse a commit whose files or message name a holding, a folio or an account number.
+# Enabled the same way as pre-commit, by ./run.sh.
+exec python3 "$(git rev-parse --show-toplevel)/scripts/check_clean.py" --message "$1"

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Refuse a push whose files, branch name or new commit messages name a holding.
+exec python3 "$(git rev-parse --show-toplevel)/scripts/check_clean.py" --push

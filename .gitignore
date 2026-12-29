@@ -1,0 +1,48 @@
+# ---- personal data: never commit ----
+portfolio.db
+portfolio.db-wal
+portfolio.db-shm
+# SQLite sidecars anywhere. They appear merely from reading a database in WAL mode, so
+# even the shipped demo grows them the first time anyone opens it.
+*.db-wal
+*.db-shm
+portfolio.db.pre-restore
+config.json
+# Ad-hoc exports from a broker session: account summary, holdings with cost basis, and
+# transaction history. Personal by construction, whatever the file is called.
+data/
+# Everything dropped in or archived by a sync is raw broker data: tradebook CSVs
+# carrying the account code, and statement PDFs carrying PAN, address and phone. The
+# old rules named only *.json, so CSVs and PDFs sailed straight past them.
+sync/inbox/*
+sync/archive/*
+!sync/inbox/.gitkeep
+!sync/archive/.gitkeep
+sync/prompts/*.txt
+
+# Broker exports wherever they land, not only under sync/. A file dragged to the repo
+# root, or a folder renamed, should still be uncommittable. No PDF belongs in this repo.
+tradebook*.csv
+Transactions_*.pdf
+*statement*.csv
+*.pdf
+transactions.csv
+positions.csv
+# the invented samples are the exception
+!samples/transactions.csv
+!samples/positions.csv
+report.json
+
+# ---- machine state ----
+# the scratch copy demo mode runs on
+.demo/
+__pycache__/
+*.pyc
+.DS_Store
+*.log
+
+# ---- optional analysis integration ----
+analysis/
+vendor/
+tools/__pycache__/
+tools/.venv/

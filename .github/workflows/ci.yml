@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Trans claims to need nothing but the standard library. Running across versions
+        # is what makes that testable rather than merely asserted.
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      # Was a grep for five known package names, which was wrong in both directions: it
+      # missed any dependency nobody had listed, and it read `import yfinance` inside a
+      # string — worker source that runs in the TradingAgents venv, which is exactly
+      # where that dependency belongs — as if it were a statement. The gate parses the
+      # files now, so it answers the question it was always asking. tests/ cover it.
+      - name: No third-party imports outside tools/
+        run: python scripts/check_stdlib.py
+
+      - name: Compile everything
+        run: python -m py_compile app/*.py *.py scripts/*.py samples/*.py tools/*.py
+
+      - name: Tests
+        run: python run_tests.py
+
+      - name: Personal-data guard
+        run: python scripts/check_clean.py
+
+      - name: JavaScript parses
+        run: |
+          python - <<'PY'
+          import re
+          js = "\n".join(re.findall(r"<script>(.*?)</script>",
+                                    open("app/static/index.html").read(), re.S))
+          open("/tmp/app.js", "w").write(js)
+          PY
+          node --check /tmp/app.js
+
+      - name: Demo rebuilds reproducibly
+        run: |
+          python samples/build_demo.py
+          git diff --stat --exit-code samples/demo.db \
+            || echo "note: demo.db differs (dates are relative to today, so this is expected)"
+
+      # Through run.sh, not around it. CI previously called app/samples.py directly and
+      # so never touched the entry point the README actually documents — which is how
+      # `./run.sh --demo` shipped crashing on an unbound variable while CI stayed green.
+      - name: The documented entry point works from a bare checkout
+        run: |
+          ./run.sh --help
+          ./run.sh 2>&1 | tee /tmp/bare.txt || true
+          grep -q -- "--demo" /tmp/bare.txt \
+            || { echo "::error::bare ./run.sh should point a newcomer at --demo"; exit 1; }
+          ./run.sh --demo
+          # A fork must be able to commit with the demo installed and the template copied.
+          cp config.example.json config.json
+          python scripts/check_clean.py
+          rm config.json
+
+      - name: Smoke test against the demo
+        run: |
+          python app/samples.py load
+          python app/server.py 8791 &
+          for i in $(seq 1 20); do
+            curl -sf http://127.0.0.1:8791/api/markets >/dev/null && break
+            sleep 0.5
+          done
+          fail=0
+          for p in "/" "/holdings" "/api/markets" "/api/overview?market=us" \
+                   "/api/overview?market=in" "/api/fundamentals?market=us" \
+                   "/api/allocation?market=us" "/api/contributions?market=us" \
+                   "/api/trades/PHONECO?market=us" "/api/analysis/DEMOPOW" \
+                   "/api/health?market=us" "/api/costs" \
+                   "/api/valuation?market=us" "/api/neff?market=us" \
+                   "/api/neff?market=in" "/api/lynch?market=us" \
+                   "/api/plan?market=us" "/api/research?market=us" \
+                   "/api/research?market=in"; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:8791$p")
+            printf "%-38s %s\n" "$p" "$code"
+            [ "$code" = "200" ] || fail=1
+          done
+          exit $fail
+
+      - name: Endpoints answer on an empty database too
+        run: |
+          python app/samples.py clear
+          python app/server.py 8792 &
+          for i in $(seq 1 20); do
+            curl -sf http://127.0.0.1:8792/api/markets >/dev/null && break
+            sleep 0.5
+          done
+          fail=0
+          for p in "/api/overview?market=us" "/api/valuation?market=us" \
+                   "/api/neff?market=us" "/api/neff?market=in" \
+                   "/api/lynch?market=us" "/api/research?market=us"; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:8792$p")
+            printf "%-34s %s\n" "$p" "$code"
+            [ "$code" = "200" ] || fail=1
+          done
+          exit $fail
