@@ -54,6 +54,9 @@ def crypto_account_number():
     try: return _req("broker.crypto_account_number", "")
     except ConfigError: return account_number()
 def port():                  return int(load().get("port") or 8787)
+def allowed_hosts():
+    """Names besides this computer's own that Trans answers to, such as a proxy's."""
+    return {str(h).strip().lower() for h in load().get("allowed_hosts") or [] if str(h).strip()}
 def demergers():
     """Optional {child: parent} overrides for demergers we do not ship."""
     return {str(k).upper(): str(v).upper()

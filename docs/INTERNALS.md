@@ -37,6 +37,7 @@ are safe. Re-running a full bootstrap adds 0 rows.
 | `config.py`    | config.json loader; no hardcoded account numbers |
 | `restore_cli.py` | interactive restore, never auto-picks |
 | `server.py`    | JSON API + static UI |
+| `guard.py`     | turns away requests from other websites |
 | `demo.py`      | demo mode: one request at a time over the sample |
 | `public.py`    | the public demo: always the sample, read-only, reachable from outside |
 

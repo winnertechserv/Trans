@@ -11,7 +11,7 @@ import db as D, analytics as A, sync as SY, costs as C, sectors as S, ingest as 
 import backup as B, config as CFG, analysis as AN, explain as EX, markets as MK
 import valuation as V, neff as NF, plan as PL, local_sync as LS
 import checklist as CK, figures as FG, lynch as LY, thesis as TH, watch as W
-import demo as DM, invest as IV, public as PUB
+import demo as DM, invest as IV, public as PUB, guard as GD
 
 STATIC = os.path.join(HERE, "static")
 
@@ -28,6 +28,8 @@ class H(BaseHTTPRequestHandler):
             self.send_header(DM.HEADER, "1")
         if PUB.on():
             for k, v in PUB.HEADERS.items(): self.send_header(k, v)
+        else:       # framed in another site's page, a click there could land on a button here
+            self.send_header("X-Frame-Options", "DENY")
         self.end_headers(); self.wfile.write(b)
 
     def _json(self, obj, code=200):
@@ -50,6 +52,9 @@ class H(BaseHTTPRequestHandler):
 
     def _route(self, fn):
         """Demo mode wraps the whole request, so nothing inside has to know about it."""
+        if not PUB.on():                    # the public demo has nothing to protect
+            no = GD.refuse(self.headers, urllib.parse.urlparse(self.path).path)
+            if no: return self._json({"ok": False, "error": no}, 403)
         if not PUB.on() and self.headers.get(DM.HEADER) != "1":
             return fn()
         try:

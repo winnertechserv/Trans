@@ -10,16 +10,21 @@ overlapping layers and a single missed setting in any of them blocked everything
 
 | Rule | Effect |
 |---|---|
-| `pull_request`, 1 approval | changes arrive by PR and need a review |
-| `required_status_checks` | CI must pass on 3.11, 3.12 and 3.13, with `browser` and the scans below |
+| `pull_request`, 0 approvals | changes arrive by PR, never straight to `main` |
+| `required_status_checks` | CI must pass on 3.11, 3.12 and 3.13, with `browser` and every scan below |
 | `dismiss_stale_reviews_on_push` | a new commit invalidates an old approval |
 | `required_review_thread_resolution` | conversations must be resolved before merge |
 | `deletion`, `non_fast_forward` | `main` cannot be deleted or force-pushed |
-| **bypass: Admin, always** | the maintainer can merge without a second reviewer |
+| **no bypass, for anyone** | a red check stops the maintainer too |
 
-The bypass exists because a solo maintainer cannot obtain an approval. It is not a licence
-to skip review — it is what makes a one-person project possible. **Use it for your own
-changes; never for someone else's.**
+There is no required approval because a solo maintainer cannot give one to their own pull
+request. Asking for one meant an admin bypass on every merge, and a bypass skips the checks
+along with the approval. Only people with write access can merge, so **someone else's pull
+request still waits for your review**: read it as below before you press the button. If a
+second maintainer joins, set the approvals to 1.
+
+Renaming a job in a workflow leaves its old name required and never reported, which blocks
+every merge. Change the ruleset in the same sitting.
 
 ## What the scans look for
 
@@ -27,7 +32,7 @@ changes; never for someone else's.**
 
 | Check | Looks for | When it fails |
 |---|---|---|
-| CodeQL | unsafe code in Python, the page's JavaScript and the workflows | see the Security tab. Skipped while the repository is private |
+| CodeQL | unsafe code in Python, the page's JavaScript and the workflows | see the Security tab |
 | Secrets in any commit | keys and passwords, in the whole history | cancel the key first, then worry about the history |
 | Workflow files | mistakes, and ways a pull request could take over CI | fix the line it names |
 | Web scan of the public demo | missing protections and leaked errors, by browsing it | `tools/scans/zap.conf` lists the rules that fail; the rest are in the report |

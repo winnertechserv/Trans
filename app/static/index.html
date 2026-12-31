@@ -3319,7 +3319,7 @@ const plural=(n,one,many)=>`${fmt(n)} ${n===1?one:many||one+'s'}`;
 const miss=(why='')=>`<span class="miss"${why?` tabindex="0" data-tip="${esc(why)}"`:''}>—</span>`;
 const share=(p,c='')=>`<span class="track" aria-hidden="true"><i style="width:${(Math.max(0,Math.min(1,p||0))*100).toFixed(1)}%${c?`;--c:${c}`:''}"></i></span>`;
 const metric=(v,f)=>v==null?null:f==='%'?pct(v,1):f==='x'?fmt(v,1)+'×':f==='d'?fmt(v,0)+' days':f==='$'?(Math.abs(v)>=1e6?`<span tabindex="0" data-tip="${esc(usd(v))}">${usdc(v)}</span>`:usd(v,v<1000?2:0)):fmt(v,2);
-const plain=(v,f)=>String(metric(v,f)).replace(/<[^>]+>/g,'');
+const plain=(v,f)=>f==='$'&&Math.abs(v)>=1e6?usdc(v):metric(v,f);       // the same figure with no markup
 const what=(title,html,open)=>`<details class="what"${open?' open':''}><summary><span class="chev">▶</span>${title}</summary>${html}</details>`;
 const defs=rows=>`<dl class="defs">${rows.map(([a,b])=>`<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>`;
 const failed=(title,why)=>`<div class="card"><h2>${esc(title)}</h2><p class="mut">${why}</p><button type="button" class="act ghost" id="retry">Try again</button></div>`;
