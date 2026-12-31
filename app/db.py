@@ -1,5 +1,5 @@
 """SQLite schema + connection. Local file DB, no server process."""
-import contextvars, sqlite3, os, datetime as dt
+import contextvars, sqlite3, os, threading, datetime as dt
 import public as PUB
 
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "portfolio.db")
@@ -237,12 +237,24 @@ def _create_statement(table):
     return None
 
 
+# One connection is set up at a time. Changing a database to WAL needs it to itself, and
+# SQLite answers a second connection arriving in that moment with "database is locked" at
+# once, without waiting. A page asks for several things together, so the first page opened
+# on a new or restored database could fail. Connections run side by side once set up.
+_opening = threading.Lock()
+
+
 def connect():
     c = sqlite3.connect(OVERRIDE.get() or DB_PATH)
     c.row_factory = sqlite3.Row
-    c.execute("PRAGMA journal_mode=WAL")
-    c.execute("PRAGMA foreign_keys=ON")
-    migrate(c)
+    try:
+        with _opening:
+            c.execute("PRAGMA journal_mode=WAL")
+            c.execute("PRAGMA foreign_keys=ON")
+            migrate(c)
+    except BaseException:
+        c.close()
+        raise
     if PUB.on(): c.execute("PRAGMA query_only=ON")   # refused by SQLite, whoever asks
     return c
 
