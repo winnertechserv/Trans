@@ -13,6 +13,8 @@
     "max_age_days": 7
   },
   "port": 8787,
+  "_allowed_hosts_note": "Leave empty unless you open Trans under a name other than 127.0.0.1 or localhost, such as one a proxy on this computer gives it. Anything listed here can be opened by whoever controls that name.",
+  "allowed_hosts": [],
   "ticker_sectors": {
     "CARCO": "auto",
     "PIPECO": "midstream_mlp",

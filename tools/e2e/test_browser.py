@@ -15,7 +15,8 @@ never opened. Set E2E_SHOTS to a folder for a screenshot of how each test ended.
 This lives in tools/ because Playwright is not in the standard library; run_tests.py does
 not run it.
 """
-import json, os, re, shutil, socket, subprocess, sys, tempfile, time, unittest, urllib.parse, urllib.request
+import http.server, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
+import urllib.parse, urllib.request
 
 from playwright.sync_api import sync_playwright
 
@@ -163,6 +164,34 @@ class AtHome(Browser):
         self.page.locator("#demobar:not(.on)").wait_for()
         self.visit("/us/plan")
         self.assertEqual(self.page.input_value(same), new)
+
+    def test_another_website_cannot_change_anything(self):
+        class Other(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(b"<h1>another site</h1>")
+
+            def log_message(self, *a): pass
+
+        other = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Other)
+        self.addCleanup(other.server_close)
+        self.addCleanup(other.shutdown)
+        threading.Thread(target=other.serve_forever, daemon=True).start()
+        target = "() => document.querySelector('#main input[data-target=\"BIGFUND\"]').value"
+        self.visit("/us/plan")
+        was = self.page.evaluate(target)
+        ctx = self.chrome.new_context()
+        self.addCleanup(ctx.close)
+        page = ctx.new_page()
+        page.goto(f"http://localhost:{other.server_address[1]}/")
+        sent = page.evaluate("""async u => { try { await fetch(u, {method: 'POST', mode: 'no-cors',
+            body: JSON.stringify({market: 'us', targets: {BIGFUND: 3}})}); return true } catch (e) { return String(e) } }""",
+            self.url + "/api/plan/targets")
+        self.assertIs(sent, True)                   # it did arrive; the app turned it away
+        self.visit("/us/plan")
+        self.assertEqual(self.page.evaluate(target), was)
 
 
 class PublicDemo(Browser):

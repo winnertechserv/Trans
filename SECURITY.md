@@ -28,6 +28,14 @@ Worth knowing before you audit it, and worth preserving if you contribute:
   hooks. It refuses any file, commit message or branch name that mentions a ticker, folio
   or account number from your own database and config. `sync/inbox` and `sync/archive` are ignored wholesale.
 
+## Other websites
+
+Any site open in your browser can send requests to `127.0.0.1`. Trans (`app/guard.py`)
+answers only its own page: it refuses API requests the browser marks as coming from another
+site, any request addressed to a name that is not this computer's, and being shown inside
+another site's page. If you reach Trans under another name, list it in `allowed_hosts` in
+`config.json`.
+
 ## The public demo
 
 `TRANS_PUBLIC_DEMO=1` (`app/public.py`) is the only way the server listens beyond loopback,
@@ -43,7 +51,8 @@ Never put your own portfolio behind it. Trans has no login.
 ## Scope
 
 In scope: anything that leaks portfolio data off the machine, exposes the server beyond
-loopback outside the public demo, gets the public demo to save or to read a real file, writes a secret to disk, or lets crafted broker data execute code.
+loopback outside the public demo, gets the public demo to save or to read a real file, lets another website read or change
+anything, writes a secret to disk, or lets crafted broker data execute code.
 
 Out of scope: the fact that `portfolio.db` is unencrypted at rest — it is your file on
 your machine, and disk encryption is the operating system's job.

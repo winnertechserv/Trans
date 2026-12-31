@@ -149,6 +149,8 @@ regenerates them on every start; if you need them sooner, run `python3 app/sync.
   opens `db.DB_PATH`, reads `config.json`, holds state in memory or writes to disk by any
   other route needs its own answer in `demo.answer()`. A new POST stays off in the demo
   until it is added to `demo.WRITES`. `tests/test_demo_mode.py` walks every endpoint.
+- **Every request passes `guard.refuse()` first.** Loopback does not keep out other websites
+  open in the same browser. Never add a route, CORS header or proxy that goes round it.
 - **The public demo (`app/public.py`, `TRANS_PUBLIC_DEMO=1`) is the only thing that may listen
   beyond loopback.** It is demo mode with no way out and no saving. A new POST is refused
   there until it is added to `public.COMPUTES`, and only one that stores nothing and fetches

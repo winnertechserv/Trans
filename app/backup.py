@@ -136,8 +136,11 @@ def _port_in_use(p):
 
 def restore(file_name, dest_dir=None, force=False):
     dest_dir = dest_dir or C.drive_backup_dir()
-    src = os.path.join(dest_dir, os.path.basename(file_name))
-    if not os.path.exists(src): raise FileNotFoundError(src)
+    # Picked from the folder's own list, so a name from outside is only ever compared.
+    want = os.path.basename(str(file_name))
+    src = next((p for p in glob.glob(os.path.join(dest_dir, f"{PREFIX}*{SUFFIX}"))
+                if os.path.basename(p) == want), None)
+    if src is None: raise FileNotFoundError(f"no backup named {want} in {dest_dir}")
     if _port_in_use(C.port()) and not force:
         raise RuntimeError(f"the app is running on port {C.port()} — stop it before restoring")
     n, last, integrity = _stats(src)
