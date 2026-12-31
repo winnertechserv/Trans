@@ -58,6 +58,15 @@ python3 -c "import re;open('/tmp/app.js','w').write(chr(10).join(re.findall(r'<s
 node --check /tmp/app.js
 ```
 
+Then run the browser tests, which open every tab in both markets. They start their own copy
+of the app on the sample, so your data is not involved. Playwright is needed for this and
+nothing else:
+
+```bash
+python3 -m venv tools/.venv && tools/.venv/bin/pip install -r tools/e2e/requirements.txt
+E2E_CHANNEL=chrome tools/.venv/bin/python tools/e2e/test_browser.py      # uses your Chrome
+```
+
 ### What a good pull request contains
 
 1. **What changed, and which number moved.** "Fixed XIRR" tells a reviewer nothing.

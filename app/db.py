@@ -1,5 +1,6 @@
 """SQLite schema + connection. Local file DB, no server process."""
 import contextvars, sqlite3, os, datetime as dt
+import public as PUB
 
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "portfolio.db")
 
@@ -242,6 +243,7 @@ def connect():
     c.execute("PRAGMA journal_mode=WAL")
     c.execute("PRAGMA foreign_keys=ON")
     migrate(c)
+    if PUB.on(): c.execute("PRAGMA query_only=ON")   # refused by SQLite, whoever asks
     return c
 
 def init():

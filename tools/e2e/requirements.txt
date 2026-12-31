@@ -1,0 +1,2 @@
+# Browser tests only. Nothing in app/ may need any of this.
+playwright==1.66.1

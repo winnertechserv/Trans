@@ -24,6 +24,7 @@ PY
 case "${1:-}" in
   --demo)    exec python3 app/samples.py load "${2:-}" ;;
   --clear-demo) exec python3 app/samples.py clear ;;
+  --public)  TRANS_PUBLIC_DEMO=1 exec python3 app/server.py "${2:-${PORT:-8787}}" ;;
   --restore) exec python3 app/restore_cli.py ;;
   --backup)  exec python3 app/backup.py snapshot manual ;;
   --help|-h)
@@ -31,6 +32,7 @@ case "${1:-}" in
 ./run.sh              start the dashboard
 ./run.sh --demo       install a sample portfolio and look around first
 ./run.sh --clear-demo remove it, leaving an empty database
+./run.sh --public     serve the read-only public demo (see docs/DEMO.md)
 ./run.sh --restore    restore a snapshot from your Google Drive folder
 ./run.sh --backup     write a snapshot now
 ./run.sh <port>       start on a specific port

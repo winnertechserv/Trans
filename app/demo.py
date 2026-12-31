@@ -17,7 +17,7 @@ looked at what it touches.
 """
 import contextlib, datetime as dt, glob, os, shutil, sqlite3, threading
 
-import config as CFG, db as D
+import config as CFG, db as D, public as PUB
 
 DIR = os.path.join(CFG.ROOT, ".demo")
 HEADER = "X-Trans-Demo"
@@ -35,6 +35,15 @@ _lock = threading.Lock()
 
 def on():
     return D.OVERRIDE.get() is not None
+
+
+def off():
+    """Why something does not run here. A public visitor has no real data to switch to."""
+    return PUB.OFF if PUB.on() else OFF
+
+
+def writes():
+    return PUB.COMPUTES if PUB.on() else WRITES
 
 
 def prepare(today=None):
@@ -93,13 +102,13 @@ def answer(path, c, kind="daily", market="us"):
         import markets as MK, sync as SY
         return {"kind": kind, "market": MK.get(market), "cursor": SY.cursor(c, market),
                 "inbox": "sync/inbox",
-                "prompt": "Demo mode. With your real data, the prompt to paste into Claude Code is here."}
+                "prompt": PUB.OFF if PUB.on() else "Demo mode. With your real data, the prompt to paste into Claude Code is here."}
     if path == "/api/sync/local":
-        return {"available": {"ready": False, "reason": OFF, "model": None},
+        return {"available": {"ready": False, "reason": off(), "model": None},
                 "supported": True, "uses_model": True, "job": None}
     if path == "/api/analysis":
         import analysis as AN
-        return {"available": {"ready": False, "paid": False, "reason": OFF},
+        return {"available": {"ready": False, "paid": False, "reason": off()},
                 "estimate": AN.estimate(), "reports": AN.reports(), "jobs": []}
     if path == "/api/analysis/status":
         return []

@@ -15,7 +15,7 @@ is not required to report something.
 Worth knowing before you audit it, and worth preserving if you contribute:
 
 - **Everything is local.** The database is a SQLite file in the repo directory. The server
-  binds to `127.0.0.1` only, never `0.0.0.0`.
+  binds to `127.0.0.1` only. The one exception is the public demo, below.
 - **No secret is ever read from a config file.** The Anthropic API key comes from
   `ANTHROPIC_API_KEY` and the Paytm statement password from `PAYTM_PDF_PASSWORD`, both
   environment variables only. A secret in a JSON file gets copied, backed up, and pasted
@@ -28,10 +28,22 @@ Worth knowing before you audit it, and worth preserving if you contribute:
   hooks. It refuses any file, commit message or branch name that mentions a ticker, folio
   or account number from your own database and config. `sync/inbox` and `sync/archive` are ignored wholesale.
 
+## The public demo
+
+`TRANS_PUBLIC_DEMO=1` (`app/public.py`) is the only way the server listens beyond loopback,
+and it can serve nothing but the invented sample:
+
+- Every request is a demo request. No header, cookie or button reaches a real database.
+- It refuses to start if a `portfolio.db` or `config.json` is in the folder.
+- It is read-only. Endpoints that save are refused, and SQLite refuses the write as well.
+- Errors give no paths or internals, and the page may load nothing from another site.
+
+Never put your own portfolio behind it. Trans has no login.
+
 ## Scope
 
 In scope: anything that leaks portfolio data off the machine, exposes the server beyond
-loopback, writes a secret to disk, or lets crafted broker data execute code.
+loopback outside the public demo, gets the public demo to save or to read a real file, writes a secret to disk, or lets crafted broker data execute code.
 
 Out of scope: the fact that `portfolio.db` is unencrypted at rest — it is your file on
 your machine, and disk encryption is the operating system's job.

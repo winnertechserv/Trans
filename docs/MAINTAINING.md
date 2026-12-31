@@ -11,7 +11,7 @@ overlapping layers and a single missed setting in any of them blocked everything
 | Rule | Effect |
 |---|---|
 | `pull_request`, 1 approval | changes arrive by PR and need a review |
-| `required_status_checks` | CI must pass on 3.11, 3.12 and 3.13 |
+| `required_status_checks` | CI must pass on 3.11, 3.12 and 3.13, with `browser` and the scans below |
 | `dismiss_stale_reviews_on_push` | a new commit invalidates an old approval |
 | `required_review_thread_resolution` | conversations must be resolved before merge |
 | `deletion`, `non_fast_forward` | `main` cannot be deleted or force-pushed |
@@ -20,6 +20,24 @@ overlapping layers and a single missed setting in any of them blocked everything
 The bypass exists because a solo maintainer cannot obtain an approval. It is not a licence
 to skip review — it is what makes a one-person project possible. **Use it for your own
 changes; never for someone else's.**
+
+## What the scans look for
+
+`.github/workflows/scans.yml` runs on every pull request, on `main`, and each Monday.
+
+| Check | Looks for | When it fails |
+|---|---|---|
+| CodeQL | unsafe code in Python, the page's JavaScript and the workflows | see the Security tab. Skipped while the repository is private |
+| Secrets in any commit | keys and passwords, in the whole history | cancel the key first, then worry about the history |
+| Workflow files | mistakes, and ways a pull request could take over CI | fix the line it names |
+| Web scan of the public demo | missing protections and leaked errors, by browsing it | `tools/scans/zap.conf` lists the rules that fail; the rest are in the report |
+
+None of them knows what anyone owns. A holding in a commit is still caught only by
+`check_clean.py` on the owner's computer, so never skip the hooks.
+
+Actions are pinned to a commit, because a tag can be moved to different code. Dependabot
+proposes updates a week after they come out. The ZAP image and gitleaks are pinned in
+`scans.yml` itself and have to be updated by hand.
 
 ## Reviewing a pull request
 

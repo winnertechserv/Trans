@@ -1,5 +1,6 @@
 """Local dashboard server. Stdlib only — no pip install, matches the repo's
-zero-dependency convention. Binds to 127.0.0.1 so it is never exposed off-machine.
+zero-dependency convention. Binds to 127.0.0.1 so it is never exposed off-machine. The one
+exception is the public demo (public.py), which can only serve the invented portfolio.
 """
 # SPDX-License-Identifier: Apache-2.0
 import os, sys, json, urllib.parse, datetime as dt
@@ -10,7 +11,7 @@ import db as D, analytics as A, sync as SY, costs as C, sectors as S, ingest as 
 import backup as B, config as CFG, analysis as AN, explain as EX, markets as MK
 import valuation as V, neff as NF, plan as PL, local_sync as LS
 import checklist as CK, figures as FG, lynch as LY, thesis as TH, watch as W
-import demo as DM, invest as IV
+import demo as DM, invest as IV, public as PUB
 
 STATIC = os.path.join(HERE, "static")
 
@@ -25,21 +26,36 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         if DM.on():                         # the page shows a demo reply only if it says so
             self.send_header(DM.HEADER, "1")
+        if PUB.on():
+            for k, v in PUB.HEADERS.items(): self.send_header(k, v)
         self.end_headers(); self.wfile.write(b)
 
     def _json(self, obj, code=200):
         self._send(code, json.dumps(obj, default=str))
+
+    def _failed(self, e, code=500):
+        """The reason goes to the log; a stranger gets no paths or internals."""
+        import traceback; traceback.print_exc()
+        return self._json({"error": "Something went wrong." if PUB.on() else str(e)}, code)
+
+    def setup(self):
+        if PUB.on(): self.timeout = PUB.TIMEOUT
+        super().setup()
+
+    def version_string(self):
+        return "trans" if PUB.on() else super().version_string()
 
     def do_GET(self):  self._route(self._get)
     def do_POST(self): self._route(self._post)
 
     def _route(self, fn):
         """Demo mode wraps the whole request, so nothing inside has to know about it."""
-        if self.headers.get(DM.HEADER) != "1":
+        if not PUB.on() and self.headers.get(DM.HEADER) != "1":
             return fn()
         try:
             DM.prepare()
         except Exception as e:              # no sample file: never fall back to real data
+            if PUB.on(): return self._failed(e)
             return self._json({"error": f"demo mode could not start: {e}"}, 500)
         with DM.session():
             return fn()
@@ -55,8 +71,12 @@ class H(BaseHTTPRequestHandler):
             if not p.startswith("/api/"):
                 if "." in os.path.basename(p) and p != "/index.html":
                     return self._send(404, b"not found", "text/plain")
-                return self._send(200, open(os.path.join(STATIC, "index.html"), "rb").read(),
+                with open(os.path.join(STATIC, "index.html"), "rb") as fh:
+                    html = fh.read()
+                return self._send(200, PUB.page(html) if PUB.on() else html,
                                   "text/html; charset=utf-8")
+            if p == "/api/version":             # a deploy checks it reached the right commit
+                return self._json({"version": PUB.version(), "public": PUB.on()})
             c = D.connect()
             mk = MK.get(q.get("market", [None])[0])["key"]
             if DM.on():
@@ -137,16 +157,22 @@ class H(BaseHTTPRequestHandler):
                                    "metrics": S.SECTOR_METRICS, "meta": S.METRIC_META})
             return self._json({"error": "unknown endpoint"}, 404)
         except Exception as e:
-            import traceback; traceback.print_exc()
-            return self._json({"error": str(e)}, 500)
+            return self._failed(e)
 
     def _post(self):
         u = urllib.parse.urlparse(self.path)
-        n = int(self.headers.get("Content-Length") or 0)
-        body = json.loads(self.rfile.read(n) or b"{}")
         try:
-            if DM.on() and u.path not in DM.WRITES:
-                return self._json({"ok": False, "error": DM.OFF})
+            n = int(self.headers.get("Content-Length") or 0)
+            if n < 0: raise ValueError("negative length")   # read(-1) waits for the hang-up
+            if PUB.on() and n > PUB.MAX_BODY:
+                return self._json({"ok": False, "error": "That request is too large."}, 413)
+            body = json.loads(self.rfile.read(n) or b"{}")
+            if not isinstance(body, dict): raise ValueError("not an object")
+        except ValueError:
+            return self._json({"ok": False, "error": "The request was not valid JSON."}, 400)
+        try:
+            if DM.on() and u.path not in DM.writes():
+                return self._json({"ok": False, "error": DM.off()})
             c = D.connect()
             if u.path == "/api/sync/ingest":
                 total, files = I.run_inbox(c)
@@ -284,20 +310,30 @@ class H(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "id": rid})
             return self._json({"error": "unknown endpoint"}, 404)
         except Exception as e:
-            import traceback; traceback.print_exc()
-            return self._json({"error": str(e)}, 500)
+            return self._failed(e)
 
-def main(port=8787):
-    D.init()
+def _backup_at_start():
     import threading
-    def _startup_backup():
+    def run():
         try:
             r = B.maybe_auto_backup(throttle_sec=0)
             if r.get("ran"):
                 print(f"auto-backup: {r['backup']['file']} ({r['reason']})")
         except Exception as e:
             print("auto-backup skipped:", e)
-    threading.Thread(target=_startup_backup, daemon=True).start()
+    threading.Thread(target=run, daemon=True).start()
+
+def main(port=8787):
+    if PUB.on():
+        found = PUB.real_data()
+        if found:
+            raise SystemExit("The public demo will not start beside real data. Found: "
+                             + ", ".join(os.path.basename(f) for f in found)
+                             + ".\nRun it from a separate clone.")
+        DM.prepare()                            # a missing sample stops the start, not a visitor
+    else:
+        D.init()
+        _backup_at_start()
     # Threaded, not the plain HTTPServer. A single-threaded server waits on one connection
     # at a time, and browsers open spare connections ahead of need and leave them idle:
     # one of those froze every other request, health checks included, until the browser
@@ -305,7 +341,7 @@ def main(port=8787):
     # time the dashboard was opened. Every request opens its own database connection
     # (D.connect() per request), so there is no shared handle to guard.
     try:
-        srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+        srv = ThreadingHTTPServer(("0.0.0.0" if PUB.on() else "127.0.0.1", port), H)
     except OSError as e:
         if getattr(e, "errno", None) in (48, 98):     # EADDRINUSE (mac, linux)
             print(f"Port {port} is already in use.\n"
@@ -313,11 +349,11 @@ def main(port=8787):
                   f"  Or stop it:  pkill -f 'app/server.py'")
             raise SystemExit(1)
         raise
-    print(f"portfolio dashboard -> http://127.0.0.1:{port}")
+    print(f"{'public demo' if PUB.on() else 'portfolio dashboard'} -> http://127.0.0.1:{port}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         print("\nstopped")
 
 if __name__ == "__main__":
-    main(int(sys.argv[1]) if len(sys.argv) > 1 else 8787)
+    main(int(sys.argv[1] if len(sys.argv) > 1 else PUB.on() and os.environ.get("PORT") or 8787))

@@ -1,7 +1,7 @@
 # Trans — application internals
 
 Zero dependencies — stdlib `http.server` + `sqlite3`. Start with `./run.sh`
-then open http://127.0.0.1:8787 (bound to loopback only).
+then open http://127.0.0.1:8787 (bound to loopback only; `public.py` is the one exception).
 
 ## Why sync works the way it does
 
@@ -37,6 +37,8 @@ are safe. Re-running a full bootstrap adds 0 rows.
 | `config.py`    | config.json loader; no hardcoded account numbers |
 | `restore_cli.py` | interactive restore, never auto-picks |
 | `server.py`    | JSON API + static UI |
+| `demo.py`      | demo mode: one request at a time over the sample |
+| `public.py`    | the public demo: always the sample, read-only, reachable from outside |
 
 ## Sector-aware metrics
 

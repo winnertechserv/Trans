@@ -742,6 +742,9 @@ const $=s=>document.querySelector(s);
 // tabs, and it lasts until someone presses the button.
 // Left alone for IDLE_MS, the app changes to the demo by itself. Time is read off the
 // clock, not counted, so a laptop that slept through it is caught when it wakes.
+// The public demo is the same page with nothing to switch back to: the server marks the
+// document, has only the sample to serve, and saves nothing.
+const PUBLIC=document.documentElement.hasAttribute('data-public');
 const IDLE_MS=30*60e3, WARN_MS=2*60e3, MODE_KEY='trans.demo', SEEN_KEY='trans.seen';
 const store={ // a private window can refuse storage; window.name still survives a reload
   get(k){ try{ return localStorage.getItem(k); }catch(e){ return k===MODE_KEY&&window.name==='trans-demo'?'1':null; } },
@@ -751,15 +754,15 @@ let seenHere=Date.now(), seenSaved=0;
 const lastSeen=()=>+store.get(SEEN_KEY)||seenHere;
 function touch(){ const now=Date.now(); seenHere=now; if(now-seenSaved>1000){ seenSaved=now; store.set(SEEN_KEY,now); } }
 // A tab loaded again after being left alone opens on the demo. A new tab is someone arriving.
-if(store.get(MODE_KEY)!=='1'){
+if(!PUBLIC&&store.get(MODE_KEY)!=='1'){
   if(tabMem('trans.open')&&Date.now()-lastSeen()>=IDLE_MS){ store.set(MODE_KEY,'1'); tabMem('trans.back',location.pathname); }
   else touch();
 }
 tabMem('trans.open','1');
-const DEMO=store.get(MODE_KEY)==='1';
+const DEMO=PUBLIC||store.get(MODE_KEY)==='1';
 let leaving=false;
 function setMode(demo){
-  if(leaving) return; leaving=true;
+  if(leaving||PUBLIC) return; leaving=true;
   store.set(MODE_KEY,demo?'1':null);
   let to;
   if(demo){ tabMem('trans.back',location.pathname); to=urlFor(tab==='stock'?'holdings':tab,null); }   // no symbol of yours in the address
@@ -768,7 +771,7 @@ function setMode(demo){
   location.replace(to);
 }
 function demoTick(){
-  if(leaving) return;
+  if(leaving||PUBLIC) return;
   if((store.get(MODE_KEY)==='1')!==DEMO) return setMode(!DEMO);      // changed in another tab
   if(DEMO) return;
   const left=IDLE_MS-(Date.now()-lastSeen()), soon=left<=WARN_MS;
@@ -785,6 +788,10 @@ document.addEventListener('visibilitychange',demoTick);
 if(DEMO){
   $('#demobar').classList.add('on'); $('#demob').textContent='Show my real data';
   $('#demomsg').innerHTML='<b>Demo mode</b><span class="more">. A sample portfolio with made-up numbers.</span>';
+}
+if(PUBLIC){
+  $('#demob').remove();
+  $('#demomsg').innerHTML='<b>Public demo</b>. Made-up numbers<span class="more"> for a sample portfolio</span>. Nothing you type is saved.';
 }
 let MKT={key:'us',symbol:'$',locale:'en-US',currency:'USD',label:'US',flag:'🇺🇸'};
 const fmt=(n,d=0)=>n==null?'—':n.toLocaleString(MKT.locale,{minimumFractionDigits:d,maximumFractionDigits:d}).replace('-','−');
@@ -962,7 +969,7 @@ function drawHead(){
 // deep link to /holdings shows Overview highlighted for the second the fetch takes.
 tab=routeFrom(location.pathname).tab;
 drawNav();
-$('#demob').onclick=()=>setMode(!DEMO);
+if(!PUBLIC) $('#demob').onclick=()=>setMode(!DEMO);
 setInterval(demoTick,1000); demoTick();
 document.addEventListener('click',e=>{
   if(e.target.closest('.theme-btn')){ toggleTheme(); return; }
@@ -2125,12 +2132,14 @@ function planRender(d){
   const collect=()=>{const o={}; boxes().forEach(i=>{const t=i.dataset.target, v=i.value.trim(), had=tg[t]!=null; if(v!==''||had) o[t]=v===''?null:v;}); return o;};
   $('#psave').onclick=async()=>{ const b=$('#psave'); b.disabled=true; b.textContent='Saving…';
     try{ const r=await post('/api/plan/targets',{market:STATE.market,targets:collect()}), bad=Object.entries(r.rejected||{});
+      if(r.error){ b.disabled=false; b.textContent='Save targets'; return say(r.error,true); }
       planRender(r); say(bad.length?'Not saved: '+bad.map(([t,w])=>`${t} ${w}`).join(', '):'Targets saved',!!bad.length);
     }catch(e){ b.disabled=false; b.textContent='Save targets'; say('Could not save. Check that Trans is still running.',true); } };
   $('#padf').onsubmit=async e=>{ e.preventDefault();
     const t=$('#padd').value.trim().toUpperCase(); if(!t) return $('#padd').focus();
     const o=collect(); o[t]=o[t]??0; $('#paddb').disabled=true;
     const r=await post('/api/plan/targets',{market:STATE.market,targets:o}), why=(r.rejected||{})[t];
+    if(r.error){ $('#paddb').disabled=false; return say(r.error,true); }
     if(r.drift&&!why){ const f=await post('/api/plan/refresh',{market:STATE.market}); planRender(f.drift?f:r); say(`${t} added with a 0% target. Type the target you want, then save.`); }
     else { $('#paddb').disabled=false; say(`${t}: ${why||'could not add it'}`,true); } };
   const split=async()=>{
@@ -2180,7 +2189,7 @@ async function investSend(url,body){
   try{ r=await post(url,{market:mk,...body}); }catch(e){ say('Could not save. Check that Trans is still running.',true); return false; }
   if(tab!=='invest'||STATE.market!==mk) return false;
   if(r.error) say(r.error,true);
-  if(!r.rows) return false;
+  if(!r.rows){ if(PUBLIC) investTab(); return false; }      // put back what is on file
   investRender(r); investPrices(r,mk);
   return !r.error;
 }

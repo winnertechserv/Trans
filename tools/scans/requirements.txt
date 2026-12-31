@@ -1,0 +1,3 @@
+# Checkers for .github/workflows, run by scans.yml.
+actionlint_py==1.7.12.25
+zizmor==1.34.0

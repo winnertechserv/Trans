@@ -1,0 +1,15 @@
+# The app has no dependencies. These are the ones CI has.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    groups:
+      actions: {patterns: ["*"]}
+  - package-ecosystem: pip
+    directories: [/tools/e2e, /tools/scans]
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    groups:
+      ci-tools: {patterns: ["*"]}

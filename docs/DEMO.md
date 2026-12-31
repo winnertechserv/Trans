@@ -1,7 +1,8 @@
 # The demo portfolio
 
-There are two ways to see it: **demo mode**, a button that works beside your own data, and
-installing it as your database when you have no data yet.
+There are three ways to see it: **demo mode**, a button that works beside your own data;
+installing it as your database when you have no data yet; and the **public demo**, for
+putting it on the internet.
 
 ## Demo mode
 
@@ -39,6 +40,24 @@ python3 app/samples.py load     # install
 python3 app/samples.py status   # is the demo installed, or your own data?
 python3 app/samples.py clear    # remove, leaving an empty database
 ```
+
+## The public demo
+
+```bash
+./run.sh --public        # then open http://127.0.0.1:8787
+```
+
+This is the form that can go on a website. It is always the sample, there is no button to
+leave it, and nothing a visitor types is saved, because everyone shares one copy. Working
+things out still works, such as splitting an amount on the Plan tab. It listens on every
+network interface, so it refuses to start in a folder that holds a `portfolio.db` or a
+`config.json`: run it from a separate clone.
+
+| Setting | Meaning |
+|---|---|
+| `TRANS_PUBLIC_DEMO=1` | turns it on; `--public` sets this for you |
+| `PORT` | the port to listen on, 8787 if not set |
+| `TRANS_VERSION` | the commit being served, reported by `/api/version` |
 
 ## What is in it
 
