@@ -48,6 +48,10 @@ and it can serve nothing but the invented sample:
 
 Never put your own portfolio behind it. Trans has no login.
 
+The copy that goes online has no server at all: it is the answers of that demo saved as files
+([how it is deployed](docs/DEPLOYING.md)). They are made from a copy of the code and the sample
+alone, and the build stops if an answer names a folder on the computer it ran on.
+
 ## Scope
 
 In scope: anything that leaks portfolio data off the machine, exposes the server beyond

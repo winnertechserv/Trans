@@ -47,11 +47,12 @@ python3 app/samples.py clear    # remove, leaving an empty database
 ./run.sh --public        # then open http://127.0.0.1:8787
 ```
 
-This is the form that can go on a website. It is always the sample, there is no button to
+This is the form meant for other people to see. It is always the sample, there is no button to
 leave it, and nothing a visitor types is saved, because everyone shares one copy. Working
 things out still works, such as splitting an amount on the Plan tab. It listens on every
 network interface, so it refuses to start in a folder that holds a `portfolio.db` or a
-`config.json`: run it from a separate clone.
+`config.json`: run it from a separate clone. The copy that goes online is
+[saved from it as plain files](#the-demo-as-plain-files), with no server behind it.
 
 | Setting | Meaning |
 |---|---|
@@ -163,3 +164,13 @@ python3 cli.py -t samples/all.csv -p samples/positions.csv
 ```
 
 See the Library section of the [README](../README.md).
+
+## The demo as plain files
+
+`python3 tools/site/build.py` runs the public demo, saves every answer the page can ask for
+and writes the result to `site/`, for a host that runs no code. Add `--serve 8896` to look at
+it on your own computer. The figures stay as they were on the day it was built, which the page
+says, and anything that needs the app, such as splitting an amount on Plan, is turned off.
+
+A new `get('/api/...')` in the page needs a line in that script. `tests/test_saved_demo.py`
+fails until it has one. [Deploying the public demo](DEPLOYING.md) is how the files get online.

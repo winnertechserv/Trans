@@ -36,6 +36,8 @@ report.json
 # ---- machine state ----
 # the scratch copy demo mode runs on
 .demo/
+# the saved public demo, made by tools/site/build.py
+/site/
 __pycache__/
 *.pyc
 .DS_Store

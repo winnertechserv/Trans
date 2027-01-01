@@ -1,8 +1,9 @@
 name: Deploy
 
-# Every pull request builds the container and tests it. On main the same image then waits
-# for someone to press Approve, and goes live only if its tests pass there too.
-# docs/DEPLOYING.md has the one-time setup. Without it, the deploy job is skipped.
+# Every pull request saves the public demo as plain files and tests them in a browser. On
+# main the same files then wait for someone to press Approve, are tested at a temporary
+# address on Firebase Hosting, and go live only if that passes.
+# The deploy job is skipped until the repository has a FIREBASE_SITE variable.
 on:
   push:
     branches: [main]
@@ -11,10 +12,10 @@ on:
 permissions: {}
 
 jobs:
-  image:
-    name: Container
+  site:
+    name: Saved demo
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -24,58 +25,36 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - name: Build
-        run: docker build --build-arg VERSION="$GITHUB_SHA" -t trans:tested .
-      - name: Only the listed files are inside
+      - name: Save the demo and show it
         run: |
-          docker run --rm trans:tested python - <<'PY'
-          import os
-          print(sorted(os.listdir("/srv")))
-          assert os.getuid() != 0, "runs as root"
-          for name in ("config.json", "portfolio.db", "sync", "data", ".git"):
-              assert not os.path.exists("/srv/" + name), name
-          assert not os.access("/srv/app", os.W_OK), "the app can change its own code"
-          PY
-      - name: Start it as Cloud Run would
-        run: |
-          docker run -d --name trans -p 127.0.0.1:8080:8080 --cap-drop ALL --memory 512m --cpus 1 trans:tested
-          curl -sSf --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/api/version
+          TRANS_VERSION="$GITHUB_SHA" python tools/site/build.py --serve 8896 &
+          curl -sSf --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:8896/saved/version.json
       - name: Install a browser
         run: |
           pip install -r tools/e2e/requirements.txt
           playwright install --with-deps --only-shell chromium
-      - name: Browser tests against the container
+      - name: Browser tests on these files
         env:
-          BASE_URL: http://127.0.0.1:8080
+          BASE_URL: http://127.0.0.1:8896
         run: EXPECT_VERSION="$GITHUB_SHA" python tools/e2e/test_browser.py
-      - name: What the container said
-        if: failure()
-        run: docker logs trans
-      - run: docker save trans:tested -o image.tar
-      # The scanner is pinned by digest: its tags were once pointed at stolen code.
-      - name: Known holes in the container
-        env:
-          IMAGE: aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
-        run: |
-          docker run --rm -v "$PWD/image.tar:/image.tar:ro" "$IMAGE" image --input /image.tar \
-            --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'push'
         with:
-          name: image
-          path: image.tar
+          name: site
+          path: site/
+          if-no-files-found: error
           retention-days: 7
 
   deploy:
     name: Go live
-    needs: image
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.GCP_PROJECT != ''
+    needs: site
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.FIREBASE_SITE != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The approval, and what Google checks before it lets this job in.
     environment:
       name: production
-      url: ${{ steps.address.outputs.url }}
+      url: https://${{ vars.FIREBASE_SITE }}.web.app
     concurrency:
       group: production         # one at a time; a newer merge replaces one still waiting
       cancel-in-progress: false
@@ -84,9 +63,7 @@ jobs:
       contents: read
       id-token: write           # to sign in to Google without a stored key
     env:
-      PROJECT: ${{ vars.GCP_PROJECT }}
-      REGION: ${{ vars.GCP_REGION }}
-      SERVICE: trans
+      SITE: ${{ vars.FIREBASE_SITE }}
       RELEASE_STATE: ${{ github.workspace }}/release.json
     steps:
       - name: Every other check on this commit passed
@@ -115,45 +92,33 @@ jobs:
           playwright install --with-deps --only-shell chromium
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: image
-          path: ${{ runner.temp }}
+          name: site
+          path: ${{ runner.temp }}/site
+      # Last before it is used. The pass lasts an hour, works on Hosting only, and is never
+      # written to a file.
       - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        id: google
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: trans-deployer@${{ vars.GCP_PROJECT }}.iam.gserviceaccount.com
-      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
-      - name: Store the image that was tested
-        id: push
-        run: |
-          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
-          name="$REGION-docker.pkg.dev/$PROJECT/trans/web"
-          docker load -i "$RUNNER_TEMP/image.tar"
-          docker tag trans:tested "$name:$GITHUB_SHA"
-          docker push "$name:$GITHUB_SHA" | tee push.txt
-          digest=$(sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' push.txt)
-          echo "image=$name@${digest:?no digest}" >> "$GITHUB_OUTPUT"
-      - name: Test it beside the live one, switch, test again
+          service_account: trans-deployer@${{ vars.FIREBASE_PROJECT }}.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/firebase.hosting
+          create_credentials_file: false
+      - name: Test it at its own address, go live, test again
         id: release
         env:
-          IMAGE: ${{ steps.push.outputs.image }}
+          GOOGLE_TOKEN: ${{ steps.google.outputs.access_token }}
+          FOLDER: ${{ runner.temp }}/site
         run: |
-          exec python tools/deploy/release.py --service "$SERVICE" --region "$REGION" --project "$PROJECT" \
-            --image "$IMAGE" --version "$GITHUB_SHA" \
-            --runtime-account "trans-web@$PROJECT.iam.gserviceaccount.com" \
+          exec python tools/deploy/release.py --site "$SITE" --folder "$FOLDER" --version "$GITHUB_SHA" \
             -- python tools/e2e/test_browser.py
-      - name: Put visitors back if that was cut off
+      - name: Put the old version back if that was cut off
         if: always() && steps.release.outcome != 'success' && steps.release.outcome != 'skipped'
         env:
-          IMAGE: ${{ steps.push.outputs.image }}
-        run: |
-          python tools/deploy/release.py --recover --service "$SERVICE" --region "$REGION" --project "$PROJECT" \
-            --image "$IMAGE" --version "$GITHUB_SHA" --runtime-account none
-      - name: Where it is
-        id: address
+          GOOGLE_TOKEN: ${{ steps.google.outputs.access_token }}
+        run: python tools/deploy/release.py --recover --site "$SITE" --version "$GITHUB_SHA"
+      - name: How it went
         if: always() && steps.release.outcome != 'skipped'
         env:
           OUTCOME: ${{ steps.release.outputs.outcome }}
-        run: |
-          url=$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT" --format 'value(status.url)')
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-          echo "**${OUTCOME:-cut off}** · \`${GITHUB_SHA:0:7}\` · $url" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "**${OUTCOME:-cut off}** · \`${GITHUB_SHA:0:7}\` · https://$SITE.web.app" >> "$GITHUB_STEP_SUMMARY"

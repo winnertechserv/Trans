@@ -1,77 +1,64 @@
 # Deploying the public demo
 
-This puts the **invented** portfolio on the internet, on Google Cloud Run. Your own data has
-no part in it: the container holds only the files named in `.dockerignore`, and the app
-refuses to start in public mode beside a real database. To use Trans yourself, run it on your
-own computer.
+This puts the **invented** portfolio on the internet as plain files, on Firebase Hosting. No
+part of Trans runs there, and your own data has no part in it: the files are made from a clean
+copy holding only the code and the sample. To use Trans yourself, run it on your own computer.
+A clone or fork needs none of this, and its deploy job is skipped.
 
 ## What happens to a change
 
-1. **Pull request.** The container is built, started and tested in a browser, and scanned
-   for known holes, next to the usual tests and scans.
+1. **Pull request.** The demo is saved as files (`tools/site/build.py`) and those files are
+   tested in a browser, next to the usual tests and scans.
 2. **Merge.** The same is done on `main`. The deploy then waits for you to approve it.
-3. **Approve.** If every check on that commit passed, the image that was tested is started
-   beside the live one, with no visitors, and tested there.
-4. **Switch.** All visitors move to it, and the tests run again on the real address.
-5. **If those fail**, visitors go back to the version before, and the run is marked failed.
+3. **Approve.** If every other check on that commit passed, the tested files go to a temporary
+   address and are tested there. It is public but hard to guess, and is deleted afterwards.
+4. **Go live.** The same uploaded version becomes the live site, and the tests run again on
+   the real address.
+5. **If those fail**, or the job is stopped part way, the version before comes back and the run
+   is marked failed. If there was none before, the site is switched off.
 
-A failure in step 3 changes nothing for visitors. Between 4 and 5 they can meet a bad
-version for as long as the tests take.
+A failure in step 3 changes nothing for visitors. Between 4 and 5 they can meet a bad version
+for as long as the tests take.
 
-## Setting it up, once
+`tools/deploy/release.py` does steps 3 to 5. It is standard-library Python and talks to
+Firebase directly.
 
-**1. A Google Cloud project with billing.** Make one at
-[console.cloud.google.com](https://console.cloud.google.com/projectcreate), only for this, and
-link a billing account. Google asks for a card even if nothing is ever charged.
+## What has to be set up, once
 
-**2. Run the setup script**, with [gcloud](https://cloud.google.com/sdk/docs/install) and
-[gh](https://cli.github.com) installed and signed in. It lists what it will make and asks
-before it starts.
+| Where | What |
+|---|---|
+| Firebase | a project used only for this, on the free Spark plan, with Hosting turned on |
+| Google Cloud, same project | an account `trans-deployer` that may change Hosting and nothing else |
+| Google Cloud, same project | sign-in from GitHub for that account: only this repository, only `main`, only the `production` environment |
+| GitHub | an environment `production`, limited to `main`, with you as its required reviewer |
+| GitHub | three repository variables: `FIREBASE_PROJECT`, `GCP_WIF_PROVIDER` and `FIREBASE_SITE` |
 
-```bash
-tools/deploy/setup_cloud.sh YOUR_PROJECT_ID OWNER/REPO
-```
+None of the variables is secret, and no password or key is stored. Set `FIREBASE_SITE` last:
+it is what switches the deploy job on.
 
-It creates no password or key. Google lets in only this repository, only from `main`, and
-only in a job you approved.
-
-**3. A spend cap.** In the console, open Billing, then Budgets & alerts, then Create budget.
-Choose **Spend cap enforcement** (an alerts-only budget does not stop anything, and cannot be
-changed into a cap later), this project, the Cloud Run service, monthly, and a small amount
-such as $5. At the cap Google pauses the demo until the next month.
-
-**4. The first release.** Merge something, or re-run the latest Deploy run on `main`, and
-approve it. Until then the address shows Google's sample page.
-
-**5. Make the check required.** Add `Container` to the required checks on `main`.
+After the first merge, add `Saved demo` to the required checks on `main`.
 
 ## What it costs
 
-A quiet demo is expected to fit in Cloud Run's free monthly allowance: it stops when nobody is
-visiting and never runs more than one instance. That is an expectation, not a promise. Someone
-who keeps it busy all month would go past the allowance, which is what the cap is for.
+Nothing, and no card is needed on the Spark plan. It has limits instead of bills: 10 GB of
+files, and visitor traffic that Google's pages give as 360 MB a day in one place and 10 GB a
+month in another. Past the traffic limit the site is switched off until the next month. The
+demo is about 1.4 MB before compression, and opening every main tab in one market sends about
+0.13 MB.
 
-The cap covers Cloud Run only. Stored images are billed separately; the newest five are kept
-and the rest deleted, to stay near the free allowance. Look at the billing page after the
-first week.
+## Refreshing the figures
+
+They stay as they were on the day the files were made, and the page says which day that was.
+Any approved deploy refreshes them. To do it without a change, open the latest Deploy run on
+`main`, choose **Re-run all jobs**, and approve it.
 
 ## Going back a version by hand
 
-```bash
-gcloud run revisions list --service trans --region us-central1
-```
-
-```bash
-gcloud run services update-traffic trans --region us-central1 --to-revisions REVISION=100
-```
-
-The next approved deploy moves visitors forward again.
+In the [Firebase console](https://console.firebase.google.com), open Hosting, find the release
+you want in the release history, and choose **Roll back**. The next approved deploy moves the
+site forward again.
 
 ## Taking it down
 
-```bash
-gcloud run services delete trans --region us-central1
-```
-
-Then delete the `GCP_PROJECT` variable on GitHub, which switches the deploy job off. Deleting
-the Google project removes everything at once.
+Delete the `FIREBASE_SITE` variable on GitHub, which switches the deploy job off. Then delete
+the Firebase project, which removes the site and everything else in it.

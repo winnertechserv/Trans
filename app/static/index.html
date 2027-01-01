@@ -745,6 +745,10 @@ const $=s=>document.querySelector(s);
 // The public demo is the same page with nothing to switch back to: the server marks the
 // document, has only the sample to serve, and saves nothing.
 const PUBLIC=document.documentElement.hasAttribute('data-public');
+// A saved copy of the public demo (tools/site/build.py) has no server at all. Every answer
+// is a file, kept on the day named here, and nothing can be sent.
+const SAVED=document.documentElement.dataset.saved||'';
+const REPO='https://github.com/winnertechserv/trans';
 const IDLE_MS=30*60e3, WARN_MS=2*60e3, MODE_KEY='trans.demo', SEEN_KEY='trans.seen';
 const store={ // a private window can refuse storage; window.name still survives a reload
   get(k){ try{ return localStorage.getItem(k); }catch(e){ return k===MODE_KEY&&window.name==='trans-demo'?'1':null; } },
@@ -791,7 +795,7 @@ if(DEMO){
 }
 if(PUBLIC){
   $('#demob').remove();
-  $('#demomsg').innerHTML='<b>Public demo</b>. Made-up numbers<span class="more"> for a sample portfolio</span>. Nothing you type is saved.';
+  $('#demomsg').innerHTML=`<b>Public demo</b>. Made-up numbers<span class="more"> for a sample portfolio</span>${SAVED?`, as of ${new Date(SAVED).toLocaleDateString('en-US',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'})}`:''}. Nothing you type is saved. <a href="${REPO}" target="_blank" rel="noopener">Get Trans<span class="more"> for your own computer</span></a>`;
 }
 let MKT={key:'us',symbol:'$',locale:'en-US',currency:'USD',label:'US',flag:'🇺🇸'};
 const fmt=(n,d=0)=>n==null?'—':n.toLocaleString(MKT.locale,{minimumFractionDigits:d,maximumFractionDigits:d}).replace('-','−');
@@ -832,8 +836,11 @@ const MODE_HEAD=DEMO?{'X-Trans-Demo':'1'}:{};
 // A server started before demo mode existed ignores the header and answers with real data,
 // so a demo page reads nothing that is not marked as the demo.
 const reply=r=>{ if(DEMO&&r.headers.get('X-Trans-Demo')!=='1') throw new Error('not a demo reply'); return r.json(); };
-const get=u=>fetch(u,{headers:MODE_HEAD}).then(reply);
-const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json',...MODE_HEAD},
+const SAVED_OFF='This is a read-only demo, so this does not work here. Run Trans on your own computer to use it.';
+const savedName=u=>decodeURIComponent(u.slice('/api/'.length)).replace(/[^A-Za-z0-9.-]+/g,'_')+'.json';   // as name() in build.py
+const savedGet=u=>fetch('/saved/'+savedName(u)).then(r=>{ if(!r.ok) throw new Error('not in the saved demo: '+u); return r.json(); });
+const get=u=>SAVED?savedGet(u):fetch(u,{headers:MODE_HEAD}).then(reply);
+const post=(u,b)=>SAVED?Promise.resolve({ok:false,error:SAVED_OFF}):fetch(u,{method:'POST',headers:{'Content-Type':'application/json',...MODE_HEAD},
   body:JSON.stringify(b||{})}).then(reply);
 let STATE={};
 
@@ -1073,7 +1080,7 @@ function render(){
   hideTip();
   const f={overview,holdings,buys,div:divs,analysis,fund,value:valuation,neff:neffScreen,lynch:lynchScreen,research,sync:syncv,stock:stockPage,plan:planTab,invest:investTab}[tab], was=tab;
   Promise.resolve().then(f).catch(e=>{ console.error(e); if(tab!==was) return;
-    $('#main').innerHTML=failed('This screen could not load','Check that Trans is still running, then try again.'); $('#retry').onclick=()=>render(); });
+    $('#main').innerHTML=failed('This screen could not load',SAVED?'It may not be part of this demo.':'Check that Trans is still running, then try again.'); $('#retry').onclick=()=>render(); });
 }
 
 // "Data is N days old. Run a sync." used to appear whenever the newest TRANSACTION was
@@ -2101,8 +2108,8 @@ function planRender(d){
      <ul class="meters">${dr.mix.map(k=>`<li><div class="t"><span>${esc(k.label)}</span><span><b>${pct(k.weight,1)}</b>${set?`<small>target ${pct(k.target,1)}</small>`:''}</span></div>${bar(k.weight,set?k.target:null,1)}</li>`).join('')}</ul>
      <p class="cap" style="margin-top:20px">${set?`${pct(dr.rest.weight,1)} of the money is in holdings with no target. Your targets leave ${pct(dr.rest.target,1)} for them`:(d.holdings||[]).length?'Type a target beside any holding below, then save':'No holdings on file yet. Add a ticker below to plan ahead'}</p></section>
     <section class="card s5"><h2>Put new money to work</h2>
-     <form class="row" id="pform"><input id="pamt" type="number" min="0" step="100" inputmode="decimal" placeholder="Amount" value="${esc(planAmount)}" aria-label="Amount to invest" style="flex:1"><button class="act" id="psplit">Split it</button></form>
-     <div id="pout"><p class="mut">Splits the amount across holdings with a target, giving the most to whatever is furthest under. It only buys. Nothing is sold, and holdings without a target get nothing.</p></div></section>
+     ${SAVED?`<p class="mut">Trans can split an amount across the holdings furthest under their targets. That needs the app itself, so it is turned off in this demo.</p>`:`<form class="row" id="pform"><input id="pamt" type="number" min="0" step="100" inputmode="decimal" placeholder="Amount" value="${esc(planAmount)}" aria-label="Amount to invest" style="flex:1"><button class="act" id="psplit">Split it</button></form>
+     <div id="pout"><p class="mut">Splits the amount across holdings with a target, giving the most to whatever is furthest under. It only buys. Nothing is sold, and holdings without a target get nothing.</p></div>`}</section>
     <section class="card s12 fold slim"><div class="card-head"><h2>Targets</h2><span class="mut" id="psum" aria-live="polite"></span></div>
      <div class="wrap"><table><thead class="plain"><tr><th>Holding</th><th class="txt">Type</th><th>Value</th><th>Now</th><th><span class="sr">Now, as a bar</span></th><th>Target %</th><th>Gap</th></tr></thead><tbody>
       ${dr.rows.map(r=>row(r,tg[r.ticker]??null)).join('')}
@@ -2152,8 +2159,7 @@ function planRender(d){
       <p class="note">${r.covers_shortfall?`This covers every shortfall (${usd(r.shortfall)}). The rest is shared in proportion to your targets.`:`Closing every gap would take ${usd(r.shortfall)}. This amount goes to each in proportion to how far under it is.`} Shares use the last price on file.</p>`;
   };
   if($('#pmore')) $('#pmore').onclick=e=>{ const t=e.target.closest('.card'); t.querySelectorAll('tr[hidden]').forEach(x=>x.hidden=false); e.target.remove(); };
-  $('#pform').onsubmit=e=>{e.preventDefault(); split();};
-  if(planAmount && set) split();
+  if(!SAVED){ $('#pform').onsubmit=e=>{e.preventDefault(); split();}; if(planAmount && set) split(); }
 }
 
 // ── Regular investing ───────────────────────────────────────────────────────────────
@@ -2297,7 +2303,7 @@ function investDays(d,nm){
 // answers "how do these three differ", the second "which of mine is cheapest".
 let fundView=pref('fundView','compare');
 let fmQ=pref('fmQ',''), fmSec=pref('fmSec',''), fmKey=pref('fmKey','ticker'),
-    fmDir=pref('fmDir',1), fmExtra=pref('fmExtra',[]);
+    fmDir=pref('fmDir',1), fmExtra=SAVED?[]:pref('fmExtra',[]);
 
 // One metric across every stock, following whichever column the table is sorted by.
 function metricBars(rows,cols){
@@ -2333,7 +2339,7 @@ async function fundMatrix(){
   wireFund(); const again=f=>fundMatrix().then(f);
   $('#fmq').oninput=e=>{fmQ=e.target.value; setPref('fmQ',fmQ); again(()=>{const i=$('#fmq'); i.focus(); i.setSelectionRange(i.value.length,i.value.length);});};
   $('#fmsec').onchange=e=>{fmSec=e.target.value; setPref('fmSec',fmSec); again(()=>$('#fmsec').focus());};
-  $('#fmaddf').onsubmit=e=>{e.preventDefault(); const t=$('#fmadd').value.trim().toUpperCase(); if(t && !fmExtra.includes(t)){ fmExtra=[...fmExtra,t]; setPref('fmExtra',fmExtra); } again(()=>$('#fmadd').focus());};
+  $('#fmaddf').onsubmit=e=>{e.preventDefault(); if(SAVED) return say(SAVED_OFF,true); const t=$('#fmadd').value.trim().toUpperCase(); if(t && !fmExtra.includes(t)){ fmExtra=[...fmExtra,t]; setPref('fmExtra',fmExtra); } again(()=>$('#fmadd').focus());};
   $('#main').querySelector('.matrix thead').onclick=e=>{const k=e.target.closest('[data-fk]')?.dataset.fk; if(!k)return;
     if(k===fmKey)fmDir*=-1; else{fmKey=k; const m=d.columns.find(c=>c.metric===k); fmDir=(k==='ticker'||k==='sector_label'||m&&!m.higher_better)?1:-1;}
     setPref('fmKey',fmKey); setPref('fmDir',fmDir); const x=$('.matrix').parentElement.scrollLeft; again(()=>{$('.matrix').parentElement.scrollLeft=x; $(`.matrix [data-fk="${k}"]`)?.focus({preventScroll:true});});};
@@ -3382,10 +3388,10 @@ function lsPoll(){
 }
 
 boot().catch(e=>{ console.error(e);
-  $('#main').innerHTML=failed(DEMO?'The demo could not start':'Trans could not load',DEMO?'Restart Trans, then try again. Your real data is not shown.':'Check that Trans is still running, then try again.');
+  $('#main').innerHTML=failed(DEMO?'The demo could not start':'Trans could not load',SAVED?'Check your connection, then try again.':DEMO?'Restart Trans, then try again. Your real data is not shown.':'Check that Trans is still running, then try again.');
   $('#retry').onclick=()=>location.reload(); });
 // pick up out-of-band ingests (Claude Code writing straight to the DB) without a manual reload
-setInterval(async()=>{
+if(!SAVED) setInterval(async()=>{
   try{
     const h=await get('/api/health?market='+(STATE.market||'us'));
     if(h.n_transactions!==STATE.ov.health.n_transactions){
