@@ -531,6 +531,7 @@ Security issues: [SECURITY.md](SECURITY.md) — please do not open a public issu
 | Doc | Covers |
 |---|---|
 | [The demo portfolio](docs/DEMO.md) | try the app with sample data before connecting anything |
+| [Deploying the public demo](docs/DEPLOYING.md) | putting the invented portfolio online, for maintainers |
 | [Importing your data](docs/IMPORTING.md) | brokers, file formats, and how Indian data differs |
 | [Setup reference](docs/SETUP.md) | moving to another machine, broker connection details |
 | [Backups](docs/BACKUP.md) | snapshots, Drive, restore, scheduling |

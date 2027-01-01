@@ -152,6 +152,11 @@ It is deliberately untidy — a re-entered position, a renamed ticker, a fund wi
 history, a demerged holding with no cost. Keep it that way. A demo where every number
 behaves teaches people to trust numbers that should be questioned.
 
+## The public demo
+
+Every merge to `main` can be put online once you approve it. How that works, how to set it
+up and how to go back a version: [Deploying the public demo](DEPLOYING.md).
+
 ## What to say no to
 
 - **Advice, signals, recommendations, price targets.** Trans computes and displays.
