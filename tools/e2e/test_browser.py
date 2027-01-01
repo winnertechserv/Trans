@@ -8,14 +8,16 @@
 
 E2E_CHANNEL=chrome uses the Chrome you have, and then `playwright install` is not needed.
 
-Given a BASE_URL it only reads, and only the public-demo tests run. Otherwise the app is
+Three things are tested: the ordinary app, the public demo, and the public demo saved as
+plain files (tools/site/build.py). Given a BASE_URL it only reads, and only the tests for
+the kind of demo found there run. Otherwise the app is
 copied to a temp folder and started from there, so a portfolio.db beside your clone is
 never opened. Set E2E_SHOTS to a folder for a screenshot of how each test ended.
 
 This lives in tools/ because Playwright is not in the standard library; run_tests.py does
 not run it.
 """
-import http.server, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
+import functools, http.server, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
 import urllib.parse, urllib.request
 
 from playwright.sync_api import sync_playwright
@@ -26,6 +28,7 @@ SHOTS = os.environ.get("E2E_SHOTS")
 WORTH = {"us": "$1,000,000", "in": "₹5,00,00,000"}      # the sample's totals, by design
 TABS = 13
 REFUSED = "read-only demo"
+BROKEN = r"\bNaN\b|\bundefined\b|could not (load|start)"
 
 
 class Server:
@@ -72,14 +75,44 @@ class Server:
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
+class SavedSite:
+    """The saved demo, built fresh and shown by the plain file host in build.py."""
+
+    def __init__(self):
+        sys.path.insert(0, os.path.join(ROOT, "tools", "site"))
+        import build
+        self.dir = tempfile.mkdtemp(prefix="trans-e2e-")
+        out = os.path.join(self.dir, "site")
+        subprocess.run([sys.executable, os.path.join(ROOT, "tools", "site", "build.py"), "--out", out],
+                       check=True, stdout=subprocess.DEVNULL, env={**os.environ, "TRANS_VERSION": "e2e"})
+        self.host = build.host(out, 0)
+        self.url = f"http://127.0.0.1:{self.host.server_address[1]}"
+        threading.Thread(target=self.host.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.host.shutdown()
+        self.host.server_close()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+@functools.lru_cache
+def deployed_as_files():
+    """Is the demo at BASE_URL the saved kind? Its page carries the mark."""
+    with urllib.request.urlopen(BASE, timeout=30) as r:
+        return " data-saved=" in r.read(400).decode("utf-8", "replace")
+
+
 class Browser(unittest.TestCase):
     PUBLIC = True
+    SAVED = False
 
     @classmethod
     def setUpClass(cls):
         cls.url = BASE
+        if BASE and deployed_as_files() != cls.SAVED:
+            raise unittest.SkipTest("the other kind of demo is deployed there")
         if not BASE:
-            srv = Server(cls.PUBLIC)
+            srv = SavedSite() if cls.SAVED else Server(cls.PUBLIC)
             cls.addClassCleanup(srv.stop)
             cls.url = srv.url
         pw = sync_playwright().start()
@@ -114,6 +147,8 @@ class Browser(unittest.TestCase):
             self.problems.append(f"{r.status} from {path}")
         if self.PUBLIC and path.startswith("/api/") and r.headers.get("x-trans-demo") != "1":
             self.problems.append("a reply not marked as the demo: " + path)
+        if self.SAVED and path.startswith("/api/"):
+            self.problems.append("asked for a server there is not: " + path)
 
     def tearDown(self):
         if SHOTS:
@@ -194,9 +229,12 @@ class AtHome(Browser):
         self.assertEqual(self.page.evaluate(target), was)
 
 
-class PublicDemo(Browser):
+class Demo:
+    """What holds for both kinds of public demo."""
+    VERSION = "/api/version"
+
     def test_it_is_the_version_that_was_deployed(self):
-        with urllib.request.urlopen(self.url + "/api/version", timeout=30) as r:
+        with urllib.request.urlopen(self.url + self.VERSION, timeout=30) as r:
             got = json.load(r)
         self.assertEqual(got, {"version": os.environ.get("EXPECT_VERSION") or
                                (got["version"] if BASE else "e2e"), "public": True})
@@ -212,7 +250,7 @@ class PublicDemo(Browser):
                     self.problems.clear()
                     self.visit(href)
                     text = self.page.locator("#main").inner_text()
-                    self.assertNotRegex(text, r"\bNaN\b|\bundefined\b|could not (load|start)")
+                    self.assertNotRegex(text, BROKEN)
                     self.assertTrue(self.page.locator("h1").first.inner_text().strip())
                     self.assertEqual(self.problems, [])
 
@@ -223,6 +261,37 @@ class PublicDemo(Browser):
         self.visit("/us/holdings")
         self.assertIn("Public demo", self.page.locator("#demobar").inner_text())
         self.assertNotIn("real data", self.page.locator("body").inner_text())
+
+    def test_the_browser_is_told_to_keep_other_sites_out(self):
+        with urllib.request.urlopen(self.url + "/us", timeout=30) as r:
+            policy = r.headers["Content-Security-Policy"]
+            self.assertIn("default-src 'none'", policy)
+            self.assertIn("frame-ancestors 'none'", policy)
+            self.assertEqual(r.headers["X-Content-Type-Options"], "nosniff")
+
+    def test_it_says_where_to_get_trans(self):
+        for width in (1280, 375):
+            self.page.set_viewport_size({"width": width, "height": 812})
+            self.visit("/us")
+            link = self.page.locator("#demobar a")
+            self.assertTrue(link.is_visible())
+            self.assertEqual(link.get_attribute("href"), "https://github.com/winnertechserv/trans")
+            self.assertEqual(link.get_attribute("target"), "_blank")
+            self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth - innerWidth"), 0)
+
+    def test_every_stock_opens(self):
+        for market in WORTH:
+            self.visit(f"/{market}/holdings")
+            links = sorted(set(self.page.locator(f'#main a[href^="/{market}/stock/"]').evaluate_all(
+                "a => a.map(x => x.getAttribute('href'))")))
+            self.assertGreater(len(links), 5)
+            for href in links:
+                for path in (href, href.replace("/stock/", "/research/")):
+                    with self.subTest(path=path):
+                        self.problems.clear()
+                        self.visit(path)
+                        self.assertNotRegex(self.page.locator("#main").inner_text(), BROKEN)
+                        self.assertEqual(self.problems, [])
 
     def test_a_refused_save_says_so_and_changes_nothing(self):
         self.visit("/us/plan")
@@ -245,15 +314,6 @@ class PublicDemo(Browser):
         self.page.wait_for_function(
             "v => document.querySelector('[data-iv=\"amount\"]')?.value === v", arg=was)
 
-    def test_splitting_an_amount_still_works(self):
-        self.visit("/us/plan")
-        self.page.fill("#pamt", "100000")
-        self.page.get_by_role("button", name="Split it").click()
-        self.page.locator("#pout tbody tr").first.wait_for()
-        amounts = self.page.locator("#pout tbody tr td:nth-child(2)").all_inner_texts()
-        total = sum(float(re.sub(r"[^\d.]", "", a)) for a in amounts)
-        self.assertAlmostEqual(total, 100000, delta=1)
-
     def test_links_back_and_the_market_switch(self):
         self.visit("/us")
         self.tab("Dividends")
@@ -272,6 +332,44 @@ class PublicDemo(Browser):
                 self.assertLessEqual(wide, 0)
         self.page.click("#moreb")
         self.assertEqual(self.page.locator("#nav2 a").count() > 5, True)
+
+
+class PublicDemo(Demo, Browser):
+    """The app itself, serving the sample."""
+
+    def test_splitting_an_amount_still_works(self):
+        self.visit("/us/plan")
+        self.page.fill("#pamt", "100000")
+        self.page.get_by_role("button", name="Split it").click()
+        self.page.locator("#pout tbody tr").first.wait_for()
+        amounts = self.page.locator("#pout tbody tr td:nth-child(2)").all_inner_texts()
+        total = sum(float(re.sub(r"[^\d.]", "", a)) for a in amounts)
+        self.assertAlmostEqual(total, 100000, delta=1)
+
+
+class SavedDemo(Demo, Browser):
+    """The same demo as plain files, with no app behind it."""
+    SAVED = True
+    VERSION = "/saved/version.json"
+
+    def test_it_says_which_day_the_figures_are_from(self):
+        self.visit("/us")
+        self.assertRegex(self.page.locator("#demobar").inner_text(), r"as of [A-Z][a-z]{2} \d{1,2}, \d{4}")
+
+    def test_what_needs_the_app_is_off_and_says_so(self):
+        self.visit("/us/plan")
+        self.assertEqual(self.page.locator("#pform").count(), 0)
+        self.assertIn("turned off in this demo", self.page.locator("#main").inner_text())
+        self.visit("/us/neff")
+        self.page.locator("[data-npull]:visible").first.click()
+        self.page.wait_for_function("t => document.querySelector('#main').innerText.includes(t)", arg=REFUSED)
+
+    def test_every_window_on_daily_buys_opens(self):
+        self.visit("/us/daily-buys")
+        for days in self.page.locator("#dsel option").evaluate_all("o => o.map(x => x.value)"):
+            self.page.select_option("#dsel", days)
+            self.page.wait_for_function(
+                "d => document.querySelector('#main').innerText.includes(`last ${d} days`)", arg=days)
 
 
 if __name__ == "__main__":

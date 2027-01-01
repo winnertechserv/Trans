@@ -155,6 +155,9 @@ regenerates them on every start; if you need them sooner, run `python3 app/sync.
   beyond loopback.** It is demo mode with no way out and no saving. A new POST is refused
   there until it is added to `public.COMPUTES`, and only one that stores nothing and fetches
   nothing belongs in it. Never let it start beside a real database.
+- **What goes online is that demo saved as files** (`tools/site/build.py`), so a new
+  `get('/api/...')` in the page needs a line there, and anything that posts needs to say it is
+  off when `SAVED` is set. Deploying is `docs/DEPLOYING.md`; never run a release by hand.
 - **No owned ticker, folio, trade id or amount goes into git**, commit messages, branch
   names and PR text included. Invented names only (`SOMECO`, `PHONECO`), round numbers
   only. Renames and demergers belong in `config.json`, because a list of them is a list

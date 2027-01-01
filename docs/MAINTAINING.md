@@ -154,8 +154,8 @@ behaves teaches people to trust numbers that should be questioned.
 
 ## The public demo
 
-Every merge to `main` can be put online once you approve it. How that works, how to set it
-up and how to go back a version: [Deploying the public demo](DEPLOYING.md).
+Every merge to `main` can be put on Firebase Hosting, as plain files, once you approve it. How
+that works, what it needs and how to go back a version: [Deploying the public demo](DEPLOYING.md).
 
 ## What to say no to
 
